@@ -1,21 +1,43 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { X, RefreshCw, Eye, EyeOff, Loader2, AlertTriangle, Copy, Check } from 'lucide-react'
 import { generatePassword } from '@/lib/utils'
 import { broadcastRealtime } from '@/lib/realtime'
-import type { Warehouse, SystemUser } from '@/types'
+import type { SystemUser } from '@/types'
 import { useWarehouses } from '@/components/providers/WarehouseProvider'
 
 interface EditUserModalProps {
   user: SystemUser
+  isSuperAdmin: boolean
+  permittedWarehouses: string[]
+  currentUserId: string
   onClose: () => void
   onSuccess: (user: SystemUser) => void
   onDelete: (id: string) => void
 }
 
-export function EditUserModal({ user, onClose, onSuccess, onDelete }: EditUserModalProps) {
+export function EditUserModal({
+  user,
+  isSuperAdmin,
+  permittedWarehouses,
+  currentUserId,
+  onClose,
+  onSuccess,
+}: EditUserModalProps) {
   const { warehouses } = useWarehouses()
+  const isTargetSuperAdmin = user.role === 'super_admin'
+  const isEditingSelf = user.id === currentUserId
+
+  const availableWarehouses = useMemo(() => {
+    if (isSuperAdmin) return warehouses
+    const allowedSet = new Set(permittedWarehouses)
+    if (warehouses.length > 0) {
+      return warehouses.filter((w) => allowedSet.has(w.id))
+    }
+    return permittedWarehouses.map((id) => ({ id, name: id }))
+  }, [isSuperAdmin, permittedWarehouses, warehouses])
+
   const [form, setForm] = useState({
     name: user.name,
     email: user.email,
@@ -29,7 +51,18 @@ export function EditUserModal({ user, onClose, onSuccess, onDelete }: EditUserMo
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
+  useEffect(() => {
+    if (isSuperAdmin || isEditingSelf) return
+    const allowedSet = new Set(permittedWarehouses)
+    setForm((prev) => {
+      const next = prev.selectedWarehouses.filter((w) => allowedSet.has(w))
+      if (next.length === prev.selectedWarehouses.length) return prev
+      return { ...prev, selectedWarehouses: next }
+    })
+  }, [isSuperAdmin, isEditingSelf, permittedWarehouses])
+
   function toggleWarehouse(id: string) {
+    if (!isSuperAdmin && !permittedWarehouses.includes(id)) return
     setForm((prev) => ({
       ...prev,
       selectedWarehouses: prev.selectedWarehouses.includes(id)
@@ -38,13 +71,12 @@ export function EditUserModal({ user, onClose, onSuccess, onDelete }: EditUserMo
     }))
   }
 
-  const isSuperAdmin = user.role === 'super_admin'
-
   async function handleSave(e: React.FormEvent) {
     e.preventDefault()
     setError('')
 
-    if (!isSuperAdmin && form.selectedWarehouses.length === 0) {
+    const canEditPermissions = !isTargetSuperAdmin && (isSuperAdmin || !isEditingSelf)
+    if (canEditPermissions && form.selectedWarehouses.length === 0) {
       setError('กรุณาเลือกคลัง/สาขาอย่างน้อย 1 คลัง')
       return
     }
@@ -53,10 +85,12 @@ export function EditUserModal({ user, onClose, onSuccess, onDelete }: EditUserMo
     try {
       const body: Record<string, unknown> = {
         name: form.name,
-        email: form.email,
       }
-      if (!isSuperAdmin) {
-        body.role = form.role
+      if (isSuperAdmin) {
+        body.email = form.email
+      }
+      if (canEditPermissions) {
+        body.role = isSuperAdmin ? form.role : 'admin'
         body.warehouses = form.selectedWarehouses
       }
       if (newPassword) body.password = newPassword
@@ -75,8 +109,8 @@ export function EditUserModal({ user, onClose, onSuccess, onDelete }: EditUserMo
       // ส่งสัญญาณ Realtime ทันที
       broadcastRealtime('user-updated', {
         userId: user.id,
-        warehouses: form.selectedWarehouses,
-        role: form.role,
+        warehouses: canEditPermissions ? form.selectedWarehouses : user.warehouses,
+        role: isSuperAdmin ? form.role : user.role,
         passwordChanged: !!newPassword,
       })
 
@@ -87,22 +121,30 @@ export function EditUserModal({ user, onClose, onSuccess, onDelete }: EditUserMo
   }
 
   async function handleDeactivate() {
-    if (!confirm(`ปิดใช้งานบัญชี "${user.name}"? ผู้ใช้งานจะล็อกอินไม่ได้ทันที แต่ข้อมูลยังอยู่ในระบบ`)) return
+    const confirmMsg = user.is_active
+      ? `ปิดใช้งานบัญชี "${user.name}"? ผู้ใช้งานจะล็อกอินไม่ได้ทันที แต่ข้อมูลยังอยู่ในระบบ`
+      : `เปิดใช้งานบัญชี "${user.name}" อีกครั้ง?`
+    if (!confirm(confirmMsg)) return
     setLoading(true)
-    const res = await fetch(`/api/users/${user.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_active: !user.is_active }),
-    })
-    const data = await res.json()
-    if (res.ok) {
-      broadcastRealtime('user-updated', {
-        userId: user.id,
-        is_active: !user.is_active,
+    try {
+      const res = await fetch(`/api/users/${user.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_active: !user.is_active }),
       })
-      onSuccess(data.user)
+      const data = await res.json()
+      if (res.ok) {
+        broadcastRealtime('user-updated', {
+          userId: user.id,
+          is_active: !user.is_active,
+        })
+        onSuccess(data.user)
+      } else {
+        setError(data.error || 'เกิดข้อผิดพลาด')
+      }
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   return (
@@ -112,7 +154,13 @@ export function EditUserModal({ user, onClose, onSuccess, onDelete }: EditUserMo
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
           <div>
             <h2 className="text-lg font-bold text-gray-900">{user.name}</h2>
-            <p className="text-xs text-gray-400 mt-0.5">แก้ไข Role และคลังที่สังกัดได้ — อีเมลไม่สามารถเปลี่ยนได้จากหน้านี้</p>
+            <p className="text-xs text-gray-400 mt-0.5">
+              {isSuperAdmin
+                ? 'แก้ไข Role และคลังที่สังกัดได้ — อีเมลไม่สามารถเปลี่ยนได้จากหน้านี้'
+                : isEditingSelf
+                  ? 'แก้ไขชื่อและรหัสผ่านของคุณ — อีเมลและสิทธิ์คลังไม่สามารถเปลี่ยนได้จากหน้านี้'
+                  : 'แก้ไขข้อมูล รหัสผ่าน และคลังที่สังกัดได้เฉพาะคลังที่คุณมีสิทธิ์เข้าถึง'}
+            </p>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-lg text-gray-400 hover:text-gray-600">
             <X size={18} />
@@ -154,7 +202,7 @@ export function EditUserModal({ user, onClose, onSuccess, onDelete }: EditUserMo
               <span className="w-6 h-6 bg-blue-600 text-white text-xs font-bold rounded-full flex items-center justify-center">2</span>
               <h3 className="font-semibold text-gray-800">สิทธิ์การใช้งาน</h3>
             </div>
-            {isSuperAdmin ? (
+            {isTargetSuperAdmin ? (
               <div className="bg-[#EEF3FC] border border-[#BFDBFE] rounded-lg p-3.5 text-sm text-[#1E3A8A]">
                 <div className="flex items-center gap-2 font-semibold">
                   <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-[#2558B8] text-white">
@@ -166,23 +214,56 @@ export function EditUserModal({ user, onClose, onSuccess, onDelete }: EditUserMo
                   Super Admin มีสิทธิ์ดูแลทุกคลังสินค้าและทุกส่วนของระบบโดยอัตโนมัติ (ไม่จำเป็นต้องกำหนดคลังสังกัด)
                 </p>
               </div>
+            ) : !isSuperAdmin && isEditingSelf ? (
+              <div className="bg-[#EEF3FC] border border-[#D6E3FA] rounded-lg p-3.5 text-sm text-[#16233D] space-y-2">
+                <div className="flex items-center gap-2 font-semibold">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white text-[#2558B8] border border-[#D6E3FA]">
+                    Admin
+                  </span>
+                  <span className="text-xs text-[#5B6B85] font-medium">สิทธิ์คลังสินค้าของคุณ</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(user.warehouses || []).length > 0 ? (
+                    user.warehouses.map((w) => (
+                      <span
+                        key={w}
+                        className="text-xs bg-white text-[#16233D] border border-[#D6E3FA] px-2.5 py-0.5 rounded-md font-medium"
+                      >
+                        {w}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-xs text-[#9AA5B8]">—</span>
+                  )}
+                </div>
+                <p className="text-xs text-[#5B6B85]">
+                  สิทธิ์คลังสินค้าของบัญชีคุณถูกกำหนดไว้แล้ว ไม่สามารถแก้ไขด้วยตัวเองได้
+                </p>
+              </div>
             ) : (
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="label">Role</label>
-                  <select
-                    className="input"
-                    value={form.role}
-                    onChange={(e) => setForm({ ...form, role: e.target.value as SystemUser['role'] })}
-                  >
-                    <option value="admin">Admin</option>
-                    <option value="payroll">Payroll</option>
-                  </select>
+                  {isSuperAdmin ? (
+                    <select
+                      className="input"
+                      value={form.role}
+                      onChange={(e) => setForm({ ...form, role: e.target.value as SystemUser['role'] })}
+                    >
+                      <option value="admin">Admin</option>
+                      <option value="payroll">Payroll</option>
+                    </select>
+                  ) : (
+                    <div className="input bg-gray-50 text-[#334155] font-medium flex items-center justify-between cursor-not-allowed">
+                      <span>Admin</span>
+                      <span className="text-[11px] text-[#5B6B85] font-normal">กำหนดอัตโนมัติ</span>
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="label">คลัง/สาขาที่ประจำ (เลือกได้มากกว่า 1 คลัง)</label>
                   <div className="grid grid-cols-2 gap-x-4 gap-y-2 mt-1">
-                    {warehouses.map((w) => (
+                    {availableWarehouses.map((w) => (
                       <label key={w.id} className="flex items-center gap-2 cursor-pointer group">
                         <div
                           onClick={() => toggleWarehouse(w.id)}
@@ -293,13 +374,19 @@ export function EditUserModal({ user, onClose, onSuccess, onDelete }: EditUserMo
               </div>
             </div>
 
-            {/* Deactivate — ซ่อนหากเป็น Super Admin */}
-            {!isSuperAdmin && (
+            {/* Deactivate — ซ่อนหากเป็น Super Admin หรือบัญชีของตัวเอง */}
+            {!isTargetSuperAdmin && !isEditingSelf && (
               <div className="mt-4 pt-4 border-t border-gray-100">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-sm font-medium text-red-600">ปิดใช้งานบัญชี</p>
-                    <p className="text-xs text-gray-400">ผู้ใช้งานจะเข้าสู่ระบบไม่ได้ทันที แต่ข้อมูลจะอยู่เหมือนเดิม</p>
+                    <p className="text-sm font-medium text-red-600">
+                      {user.is_active ? 'ปิดใช้งานบัญชี' : 'เปิดใช้งานบัญชี'}
+                    </p>
+                    <p className="text-xs text-gray-400">
+                      {user.is_active
+                        ? 'ผู้ใช้งานจะเข้าสู่ระบบไม่ได้ทันที แต่ข้อมูลจะอยู่เหมือนเดิม'
+                        : 'เปิดให้ผู้ใช้งานกลับมาเข้าสู่ระบบได้อีกครั้ง'}
+                    </p>
                   </div>
                   <button
                     type="button"

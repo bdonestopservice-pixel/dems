@@ -1,56 +1,115 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
-import { verifySession } from '@/lib/auth/session'
 import { recordAuditLog } from '@/lib/audit-log'
+import {
+  areWarehousesWithinScope,
+  canDelegatedAdminManageTarget,
+  normalizeWarehousesInput,
+} from '@/lib/auth/user-management-auth'
+import { getUserManagementActor } from '@/lib/auth/user-management-server'
 import bcrypt from 'bcryptjs'
 
-// GET /api/users — List all users (super_admin only)
-export async function GET(request: NextRequest) {
-  const token = request.cookies.get('dems_session')?.value
-  const session = token ? await verifySession(token) : null
+export const dynamic = 'force-dynamic'
+export const revalidate = 0
 
-  if (!session || session.role !== 'super_admin') {
+// GET /api/users — List users (super_admin sees all; delegated admin sees only admin users in permitted warehouses)
+export async function GET(request: NextRequest) {
+  const actor = await getUserManagementActor(request)
+  if (!actor) {
     return NextResponse.json({ error: 'ไม่มีสิทธิ์เข้าถึง' }, { status: 403 })
   }
 
   const supabase = createServerSupabaseClient()
-  const { data, error } = await supabase
+  let query = supabase
     .from('users')
     .select('id, name, email, role, warehouses, is_active, plain_password, created_at')
     .order('created_at', { ascending: true })
 
+  // Delegated admin must never receive super_admin or payroll records
+  if (actor.isDelegatedAdmin) {
+    query = query.eq('role', 'admin')
+  }
+
+  const { data, error } = await query
+
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ users: data })
+
+  const users = actor.isDelegatedAdmin
+    ? (data || []).filter((u) =>
+        canDelegatedAdminManageTarget(actor.session.userId, actor.session.warehouses, u)
+      )
+    : data || []
+
+  return NextResponse.json(
+    { users },
+    {
+      headers: {
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+      },
+    }
+  )
 }
 
-// POST /api/users — Create new user (super_admin only)
+// POST /api/users — Create new user
 export async function POST(request: NextRequest) {
-  const token = request.cookies.get('dems_session')?.value
-  const session = token ? await verifySession(token) : null
-
-  if (!session || session.role !== 'super_admin') {
+  const actor = await getUserManagementActor(request)
+  if (!actor) {
     return NextResponse.json({ error: 'ไม่มีสิทธิ์เข้าถึง' }, { status: 403 })
   }
 
   const body = await request.json()
-  const { name, email, password, role, warehouses } = body
+  const trimmedName = typeof body.name === 'string' ? body.name.trim() : ''
+  const trimmedEmail = typeof body.email === 'string' ? body.email.trim() : ''
+  const password = typeof body.password === 'string' ? body.password : ''
+  const requestedRole = actor.isDelegatedAdmin ? (body.role ?? 'admin') : body.role
+  const normalizedWarehouses = normalizeWarehousesInput(body.warehouses)
 
-  if (!name || !email || !password || !role) {
+  if (!trimmedName || !trimmedEmail || !password || !requestedRole) {
     return NextResponse.json({ error: 'กรุณากรอกข้อมูลให้ครบถ้วน' }, { status: 400 })
   }
 
-  if (!['admin', 'payroll'].includes(role)) {
+  if (actor.isDelegatedAdmin) {
+    if (requestedRole !== 'admin') {
+      return NextResponse.json(
+        { error: 'คุณสามารถสร้างได้เฉพาะบัญชี Admin เท่านั้น' },
+        { status: 403 }
+      )
+    }
+
+    if (actor.session.warehouses.length === 0) {
+      return NextResponse.json(
+        { error: 'คุณยังไม่ได้รับสิทธิ์เข้าถึงคลังสินค้าใดๆ กรุณาติดต่อผู้ดูแลระบบ' },
+        { status: 403 }
+      )
+    }
+
+    if (normalizedWarehouses.length === 0) {
+      return NextResponse.json(
+        { error: 'กรุณาเลือกคลัง/สาขาอย่างน้อย 1 คลัง' },
+        { status: 400 }
+      )
+    }
+
+    if (!areWarehousesWithinScope(normalizedWarehouses, actor.session.warehouses)) {
+      return NextResponse.json(
+        { error: 'คุณสามารถกำหนดได้เฉพาะคลังสินค้าที่คุณมีสิทธิ์เข้าถึงเท่านั้น' },
+        { status: 403 }
+      )
+    }
+  } else if (!['admin', 'payroll'].includes(requestedRole)) {
     return NextResponse.json({ error: 'Role ไม่ถูกต้อง' }, { status: 400 })
   }
 
   const supabase = createServerSupabaseClient()
 
-  // Check duplicate email
+  // Check duplicate email (case-insensitive exact match)
+  const escapedEmail = trimmedEmail.replace(/[\\%_]/g, '\\$&')
   const { data: existing } = await supabase
     .from('users')
     .select('id')
-    .eq('email', email)
-    .single()
+    .ilike('email', escapedEmail)
+    .limit(1)
+    .maybeSingle()
 
   if (existing) {
     return NextResponse.json({ error: 'อีเมลนี้มีในระบบแล้ว' }, { status: 409 })
@@ -61,12 +120,12 @@ export async function POST(request: NextRequest) {
   const { data, error } = await supabase
     .from('users')
     .insert({
-      name,
-      email,
+      name: trimmedName,
+      email: trimmedEmail,
       password: hashedPassword,
       plain_password: password,
-      role,
-      warehouses: warehouses || [],
+      role: requestedRole,
+      warehouses: normalizedWarehouses,
     })
     .select('id, name, email, role, warehouses, is_active, plain_password, created_at')
     .single()
@@ -75,10 +134,10 @@ export async function POST(request: NextRequest) {
 
   recordAuditLog({
     request,
-    session,
+    session: actor.session,
     action: 'CREATE',
     menu: 'users',
-    warehouse: Array.isArray(warehouses) && warehouses.length === 1 ? warehouses[0] : null,
+    warehouse: normalizedWarehouses.length === 1 ? normalizedWarehouses[0] : null,
     targetId: data.id,
     targetName: `${data.name} (${data.email})`,
     summary: `สร้างบัญชีผู้ใช้งานใหม่ ${data.name} (${data.email}) Role: ${data.role}`,

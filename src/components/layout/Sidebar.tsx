@@ -18,6 +18,10 @@ import { cn, getInitials } from '@/lib/utils'
 import type { AuthSession } from '@/types'
 import { LOGO_URL } from '@/lib/brand'
 import { useActiveWarehouse } from '@/lib/use-active-warehouse'
+import {
+  canAccessUserManagement,
+  isSuperAdminSession,
+} from '@/lib/auth/user-management-auth'
 
 interface SidebarProps {
   session?: AuthSession | null
@@ -55,6 +59,17 @@ const adminNav = [
     badge: 'Super Admin',
   },
 ]
+
+function canSeeAdminNavItem(
+  item: (typeof adminNav)[number],
+  session?: AuthSession | null
+): boolean {
+  if (!session?.role) return false
+  if (item.href === '/user-management') {
+    return canAccessUserManagement(session)
+  }
+  return item.roles.includes(session.role)
+}
 
 export function Sidebar({ session, isCollapsed, onToggle }: SidebarProps) {
   const pathname = usePathname()
@@ -157,7 +172,7 @@ export function Sidebar({ session, isCollapsed, onToggle }: SidebarProps) {
         </div>
 
         {/* Group 2: การจัดการ */}
-        {adminNav.some((n) => !!session?.role && n.roles.includes(session.role)) && (
+        {adminNav.some((n) => canSeeAdminNavItem(n, session)) && (
           <div>
             {!isCollapsed && (
               <div className="px-3 pb-2 text-[11px] font-semibold text-[#5B6B85]">
@@ -166,9 +181,11 @@ export function Sidebar({ session, isCollapsed, onToggle }: SidebarProps) {
             )}
             <div className="space-y-1">
               {adminNav.map((item) => {
-                if (!session?.role || !item.roles.includes(session.role)) return null
+                if (!canSeeAdminNavItem(item, session)) return null
                 const Icon = item.icon
                 const isActive = pathname.startsWith(item.href)
+                const showBadge =
+                  item.badge && (item.badge !== 'Super Admin' || isSuperAdminSession(session))
                 return (
                   <Link
                     key={item.href}
@@ -184,7 +201,7 @@ export function Sidebar({ session, isCollapsed, onToggle }: SidebarProps) {
                     {!isCollapsed && (
                       <div className="flex items-center justify-between flex-1 min-w-0">
                         <span className="whitespace-nowrap">{item.label}</span>
-                        {item.badge && (
+                        {showBadge && (
                           <span
                             className={cn(
                               'text-[10px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ml-1.5 transition-colors',
