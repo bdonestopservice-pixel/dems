@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { Search, Plus, Pencil, Trash2, ChevronDown, Eye, EyeOff, Copy, Check, Building2 } from 'lucide-react'
+import { Search, Plus, Pencil, Trash2, ChevronDown, Eye, EyeOff, Copy, Check } from 'lucide-react'
 import { cn, getInitials } from '@/lib/utils'
 import { broadcastRealtime } from '@/lib/realtime'
 import { useRealtimeListener, useRealtimeSession } from '@/components/providers/RealtimeProvider'
@@ -86,32 +86,6 @@ export function UserManagementClient({ initialSession }: UserManagementClientPro
 
   return (
     <>
-      {/* Scope info bar for delegated Admin */}
-      {!isSuperAdmin && (
-        <div className="mb-4 px-4 py-3 rounded-xl bg-[#EEF3FC] border border-[#D6E3FA] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs text-[#1D4490] font-medium">
-            <Building2 size={15} className="text-[#2E6FE0] flex-shrink-0" />
-            <span>คลังสินค้าที่คุณมีสิทธิ์กำหนดให้บัญชี Admin:</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {permittedWarehouses.length > 0 ? (
-              permittedWarehouses.map((w) => (
-                <span
-                  key={w}
-                  className="text-xs bg-white text-[#16233D] border border-[#D6E3FA] px-2.5 py-0.5 rounded-md font-semibold"
-                >
-                  {w}
-                </span>
-              ))
-            ) : (
-              <span className="text-xs text-[#E5484D] font-medium">
-                ยังไม่ได้รับสิทธิ์คลังสินค้าใดๆ
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Toolbar */}
       <div className="flex items-center gap-3 mb-5">
         {/* Search */}
