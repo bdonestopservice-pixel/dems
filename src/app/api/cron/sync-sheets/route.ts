@@ -1,21 +1,149 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { verifySession } from '@/lib/auth/session'
-import { updateEmployeeInSheet, syncBatchEmployeesToSheet, getSheetsClient, resolveSheetTitle } from '@/lib/google-sheets'
+import {
+  getSheetsClient,
+  resolveSheetTitle,
+  getSheetEmployeeIndex,
+  reconcileEmployeesToSheet,
+  type SheetEmployeeIndex,
+} from '@/lib/google-sheets'
 import type { Employee } from '@/types'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 export const maxDuration = 60
 
+function formatEmployeeRecord(emp: any): Employee {
+  return {
+    ...emp,
+    warehouse_name: emp.warehouses?.name || emp.warehouse,
+    bank_name: emp.banks?.name || undefined,
+    bank_code: emp.banks?.code || undefined,
+  }
+}
+
+/**
+ * ดึงพนักงานที่มีการสร้างหรือแก้ไขในช่วง cutoffTime (รองรับ pagination กรณีนำเข้าก้อนใหญ่ > 1,000 คน)
+ */
+async function fetchRecentEmployees(
+  supabase: ReturnType<typeof createServerSupabaseClient>,
+  cutoffIso: string
+): Promise<Employee[]> {
+  const PAGE_SIZE = 1000
+  const results: Employee[] = []
+  let from = 0
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('employees')
+      .select(`
+        *,
+        warehouses:warehouse (id, name),
+        banks:bank_id (id, name, code)
+      `)
+      .or(`updated_at.gte.${cutoffIso},created_at.gte.${cutoffIso}`)
+      .order('po_id', { ascending: true, nullsFirst: false })
+      .range(from, from + PAGE_SIZE - 1)
+
+    if (error) throw error
+    if (!data || data.length === 0) break
+
+    for (const emp of data) {
+      results.push(formatEmployeeRecord(emp))
+    }
+
+    if (data.length < PAGE_SIZE) break
+    from += PAGE_SIZE
+  }
+
+  return results
+}
+
+/**
+ * ดึงข้อมูลพนักงานแบบเต็มตามรายการ UUID (แบ่ง chunk ทีละ 200 เพื่อไม่ให้ query string ยาวเกินกำหนด)
+ */
+async function fetchEmployeesByIds(
+  supabase: ReturnType<typeof createServerSupabaseClient>,
+  ids: string[]
+): Promise<Employee[]> {
+  if (ids.length === 0) return []
+  const CHUNK_SIZE = 200
+  const results: Employee[] = []
+
+  for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + CHUNK_SIZE)
+    const { data, error } = await supabase
+      .from('employees')
+      .select(`
+        *,
+        warehouses:warehouse (id, name),
+        banks:bank_id (id, name, code)
+      `)
+      .in('id', chunk)
+      .order('po_id', { ascending: true, nullsFirst: false })
+
+    if (error) throw error
+    for (const emp of data || []) {
+      results.push(formatEmployeeRecord(emp))
+    }
+  }
+
+  return results
+}
+
+/**
+ * ตรวจหาพนักงานทั้งหมดใน Supabase ที่ยังไม่มีอยู่ใน Google Sheet (Self-Healing Diff)
+ * รองรับกรณีมีการยิง API ตรงเข้า Supabase หรือย้อนเวลา timestamp
+ */
+async function findMissingEmployeeIds(
+  supabase: ReturnType<typeof createServerSupabaseClient>,
+  sheetIndex: SheetEmployeeIndex
+): Promise<string[]> {
+  const PAGE_SIZE = 1000
+  const missingIds: string[] = []
+  let from = 0
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('employees')
+      .select('id, po_id, id_card')
+      .order('po_id', { ascending: true, nullsFirst: false })
+      .range(from, from + PAGE_SIZE - 1)
+
+    if (error) throw error
+    if (!data || data.length === 0) break
+
+    for (const row of data) {
+      const poId = row.po_id?.trim() || ''
+      const cleanIdCard = row.id_card?.replace(/[^0-9]/g, '') || ''
+      const existsInSheet =
+        (poId && sheetIndex.poIdToRow.has(poId)) ||
+        (cleanIdCard && sheetIndex.idCardToRow.has(cleanIdCard))
+
+      if (!existsInSheet) {
+        missingIds.push(row.id)
+      }
+    }
+
+    if (data.length < PAGE_SIZE) break
+    from += PAGE_SIZE
+  }
+
+  return missingIds
+}
+
 /**
  * GET & POST /api/cron/sync-sheets
  *
- * ทำหน้าที่ Reconcile ข้อมูลพนักงานระหว่าง Supabase Database และ Google Sheets
- * เพื่อรับประกันว่าไม่มีข้อมูลตกหล่น (Self-Healing / Disaster Recovery)
+ * ทำหน้าที่ Reconcile ข้อมูลพนักงานระหว่าง Supabase Database และ Google Sheets แบบ Batch
+ * ทำงานอัตโนมัติทุก 5 นาที (Vercel Cron) เพื่อรองรับทั้งการเพิ่มผ่านหน้าเว็บและการยิง API เข้า Supabase โดยตรง
  *
  * Query Params:
- * - action: 'reconcile' (ค่าเริ่มต้น - sync เฉพาะคนที่อัปเดต 2 ชม. ล่าสุด) หรือ 'init' / 'full' (sync ทุกคน)
+ * - action:
+ *   - 'reconcile' (ค่าเริ่มต้น): ซิงค์พนักงานที่เพิ่ม/แก้ไขในช่วง hours ล่าสุด + เช็ค missing diff อัตโนมัติทุกชั่วโมงหรือเมื่อยอดไม่ตรง
+ *   - 'diff': บังคับตรวจเทียบทั้งตารางเพื่อดึงเฉพาะคนที่ตกหล่นไปเพิ่มใน Google Sheets ทันที
+ *   - 'full' / 'init': ซิงค์ Reconcile พนักงานทั้งหมด (อัปเดตแถวเดิม + เพิ่มแถวใหม่โดยไม่ซ้ำ)
  * - hours: จำนวนชั่วโมงย้อนหลังสำหรับ reconcile (ค่าเริ่มต้น 2 ชม.)
  */
 export async function GET(request: NextRequest) {
@@ -28,13 +156,26 @@ export async function POST(request: NextRequest) {
 
 async function handleSync(request: NextRequest) {
   try {
-    // ตรวจสอบสิทธิ์: อนุญาตหากส่ง Authorization Header ตรงกับ CRON_SECRET หรือมี Session เป็น super_admin
+    // ตรวจสอบสิทธิ์: CRON_SECRET / SUPABASE_WEBHOOK_SECRET / Vercel Cron Header / Session (super_admin, admin)
     const authHeader = request.headers.get('authorization')
+    const webhookHeader = request.headers.get('x-webhook-secret')
     const cronSecret = process.env.CRON_SECRET
+    const webhookSecret = process.env.SUPABASE_WEBHOOK_SECRET
+    const isVercelCron = Boolean(request.headers.get('x-vercel-cron'))
 
     let isAuthorized = false
 
-    if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
+    if (
+      cronSecret &&
+      (authHeader === `Bearer ${cronSecret}` || webhookHeader === cronSecret)
+    ) {
+      isAuthorized = true
+    } else if (
+      webhookSecret &&
+      (authHeader === `Bearer ${webhookSecret}` || webhookHeader === webhookSecret)
+    ) {
+      isAuthorized = true
+    } else if (!cronSecret && isVercelCron) {
       isAuthorized = true
     } else {
       const token = request.cookies.get('dems_session')?.value
@@ -46,90 +187,147 @@ async function handleSync(request: NextRequest) {
       }
     }
 
-    // หากไม่มีการตั้ง CRON_SECRET ในระบบ ให้ยอมรับ Vercel Cron Header
-    if (!cronSecret && request.headers.get('x-vercel-cron')) {
-      isAuthorized = true
-    }
-
-    if (!isAuthorized && cronSecret) {
+    if (!isAuthorized) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
     const { searchParams } = request.nextUrl
     const action = searchParams.get('action') || 'reconcile'
     const hours = Math.max(1, parseInt(searchParams.get('hours') || '2', 10))
+    const forceDiff = searchParams.get('diff') === 'true' || action === 'diff'
 
     const supabase = createServerSupabaseClient()
 
-    let query = supabase
-      .from('employees')
-      .select(`
-        *,
-        warehouses:warehouse (id, name),
-        banks:bank_id (id, name, code)
-      `)
-
-    if (action === 'reconcile') {
-      const cutoffTime = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString()
-      query = query.gte('updated_at', cutoffTime)
-    }
-
-    query = query.order('po_id', { ascending: true })
-
-    const { data: rawEmployees, error } = await query
-
-    if (error) {
-      console.error('Supabase query error in cron sync:', error)
-      return NextResponse.json({ error: error.message }, { status: 500 })
-    }
-
-    const employees: Employee[] = (rawEmployees || []).map((emp: any) => ({
-      ...emp,
-      warehouse_name: emp.warehouses?.name || emp.warehouse,
-      bank_name: emp.banks?.name || undefined,
-      bank_code: emp.banks?.code || undefined,
-    }))
-
-    if (employees.length === 0) {
-      return NextResponse.json({
-        success: true,
-        message: 'No employees modified within the timeframe to sync.',
-        count: 0,
-        timestamp: new Date().toISOString(),
-      })
-    }
-
+    // โหมด Full / Init: ดึงทั้งหมดแบบแบ่งหน้าแล้ว Reconcile แบบ Batch (ไม่สร้างแถวซ้ำ)
     if (action === 'init' || action === 'full') {
-      // Sync ทั้งหมดเป็นชุด
-      await syncBatchEmployeesToSheet(employees)
+      const PAGE_SIZE = 1000
+      const allEmployees: Employee[] = []
+      let from = 0
+      while (true) {
+        const { data, error } = await supabase
+          .from('employees')
+          .select(`
+            *,
+            warehouses:warehouse (id, name),
+            banks:bank_id (id, name, code)
+          `)
+          .order('po_id', { ascending: true, nullsFirst: false })
+          .range(from, from + PAGE_SIZE - 1)
+
+        if (error) throw error
+        if (!data || data.length === 0) break
+        for (const emp of data) allEmployees.push(formatEmployeeRecord(emp))
+        if (data.length < PAGE_SIZE) break
+        from += PAGE_SIZE
+      }
+
+      const result = await reconcileEmployeesToSheet(allEmployees, {
+        skipIfTimestampMatches: false,
+      })
+
       return NextResponse.json({
         success: true,
-        message: `Successfully batch synced ${employees.length} employees to Google Sheets`,
-        count: employees.length,
+        action,
+        totalChecked: allEmployees.length,
+        updated: result.updated,
+        appended: result.appended,
+        skipped: result.skipped,
         timestamp: new Date().toISOString(),
       })
     }
 
-    // สำหรับ Reconcile: วนอัปเดตแถวข้อมูลเพื่อป้องกันแถวซ้ำ
-    let successCount = 0
-    let failCount = 0
+    // 1. ดึงจำนวนพนักงานรวมใน Supabase + พนักงานที่มีการสร้าง/แก้ไขล่าสุด
+    const cutoffIso = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString()
+    const [{ count: dbTotalCount }, recentEmployees] = await Promise.all([
+      supabase.from('employees').select('id', { count: 'exact', head: true }),
+      action === 'diff' ? Promise.resolve([] as Employee[]) : fetchRecentEmployees(supabase, cutoffIso),
+    ])
 
-    for (const emp of employees) {
-      try {
-        await updateEmployeeInSheet(emp)
-        successCount++
-      } catch (e) {
-        failCount++
-        console.error(`Failed to reconcile employee ${emp.po_id || emp.id_card}:`, e)
+    // เช็ค diff ทั้งตารางเมื่อสั่ง action=diff หรือทุกต้นชั่วโมง (นาที 0-4) เพื่อเก็บตกทุกกรณี
+    const isHourlyDiffTick = new Date().getUTCMinutes() < 5
+    const shouldCheckMissingDiff = forceDiff || isHourlyDiffTick
+
+    if (recentEmployees.length === 0 && !shouldCheckMissingDiff) {
+      return NextResponse.json({
+        success: true,
+        action: 'reconcile',
+        message: 'No employees modified within the timeframe.',
+        updated: 0,
+        appended: 0,
+        skipped: 0,
+        dbTotalCount: dbTotalCount ?? null,
+        timestamp: new Date().toISOString(),
+      })
+    }
+
+    // โหลดดัชนีจาก Google Sheets เพียง 1 ครั้ง
+    const client = getSheetsClient()
+    if (!client) {
+      return NextResponse.json(
+        { error: 'Google Sheets credentials are not configured' },
+        { status: 500 }
+      )
+    }
+    const sheetTitle = await resolveSheetTitle(client.sheets, client.spreadsheetId)
+    const sheetIndex = await getSheetEmployeeIndex(
+      client.sheets,
+      client.spreadsheetId,
+      sheetTitle
+    )
+
+    let totalUpdated = 0
+    let totalAppended = 0
+    let totalSkipped = 0
+
+    // 2. Reconcile พนักงานที่เพิ่งเพิ่ม/แก้ไข (Batch 2-3 API calls)
+    if (recentEmployees.length > 0) {
+      const recRes = await reconcileEmployeesToSheet(recentEmployees, {
+        requestedTitle: sheetTitle,
+        skipIfTimestampMatches: true,
+        existingIndex: sheetIndex,
+      })
+      totalUpdated += recRes.updated
+      totalAppended += recRes.appended
+      totalSkipped += recRes.skipped
+    }
+
+    // 3. ตรวจหาพนักงานตกหล่น (กรณี Sheet มีจำนวนน้อยกว่า DB เช่น ยิง API เข้า Supabase ตรงๆ ด้วย timestamp เก่า)
+    let missingSynced = 0
+    const estimatedSheetCount = sheetIndex.uniqueIdCount + totalAppended
+    const needsDiffHealing =
+      forceDiff ||
+      (typeof dbTotalCount === 'number' && estimatedSheetCount < dbTotalCount)
+
+    if (needsDiffHealing) {
+      const freshIndex =
+        totalAppended > 0
+          ? await getSheetEmployeeIndex(client.sheets, client.spreadsheetId, sheetTitle)
+          : sheetIndex
+      const missingIds = await findMissingEmployeeIds(supabase, freshIndex)
+
+      if (missingIds.length > 0) {
+        const missingEmployees = await fetchEmployeesByIds(supabase, missingIds)
+        const diffRes = await reconcileEmployeesToSheet(missingEmployees, {
+          requestedTitle: sheetTitle,
+          skipIfTimestampMatches: false,
+          existingIndex: freshIndex,
+        })
+        missingSynced = diffRes.appended
+        totalAppended += diffRes.appended
+        totalUpdated += diffRes.updated
       }
     }
 
     return NextResponse.json({
       success: true,
-      action: 'reconcile',
-      synced: successCount,
-      failed: failCount,
-      totalChecked: employees.length,
+      action,
+      recentChecked: recentEmployees.length,
+      updated: totalUpdated,
+      appended: totalAppended,
+      skipped: totalSkipped,
+      missingSynced,
+      dbTotalCount: dbTotalCount ?? null,
+      sheetUniqueIdsBefore: sheetIndex.uniqueIdCount,
       timestamp: new Date().toISOString(),
     })
   } catch (err: any) {

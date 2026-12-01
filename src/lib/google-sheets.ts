@@ -37,6 +37,21 @@ export const DEFAULT_SHEET_TITLE = 'MasterDEMS'
 let cachedSheetTitle: string | null = null
 let headersEnsured = false
 
+export interface SheetEmployeeIndex {
+  poIdToRow: Map<string, number>
+  idCardToRow: Map<string, number>
+  rowMeta: Map<number, { timestamp: string; poId: string }>
+  lastRowNumber: number
+  uniqueIdCount: number
+}
+
+export interface ReconcileResult {
+  updated: number
+  appended: number
+  skipped: number
+  sheetIndex: SheetEmployeeIndex | null
+}
+
 /**
  * ครอบชื่อแท็บด้วยเครื่องหมายคำพูดเดี่ยวเพื่อรองรับชื่อแท็บที่มีช่องว่างหรืออักขระพิเศษ
  */
@@ -49,7 +64,7 @@ function escapeSheetTitle(title: string): string {
  * แปลง ISO Timestamp เป็นรูปแบบเดียวกับ Master_ข้อมูลพนักงาน_ค่าจ้าง
  * เช่น "24/11/2026, 13:25:09" (เวลาไทย Asia/Bangkok)
  */
-function formatSheetTimestamp(isoStr?: string | null): string {
+export function formatSheetTimestamp(isoStr?: string | null): string {
   const date = isoStr ? new Date(isoStr) : new Date()
   if (isNaN(date.getTime())) return isoStr || ''
 
@@ -173,7 +188,7 @@ export async function resolveSheetTitle(
   requestedTitle?: string
 ): Promise<string> {
   const target = (requestedTitle || process.env.GOOGLE_SHEET_TAB_NAME || DEFAULT_SHEET_TITLE).trim()
-  if (cachedSheetTitle) return cachedSheetTitle
+  if (cachedSheetTitle && !requestedTitle) return cachedSheetTitle
 
   try {
     const meta = await sheets.spreadsheets.get({
@@ -187,20 +202,20 @@ export async function resolveSheetTitle(
       (s: any) => s.properties?.title?.trim().toLowerCase() === target.toLowerCase()
     )
     if (matched?.properties?.title) {
-      cachedSheetTitle = matched.properties.title
+      if (!requestedTitle) cachedSheetTitle = matched.properties.title
       return matched.properties.title
     }
 
     const firstTitle = allSheets[0]?.properties?.title
     if (firstTitle) {
-      cachedSheetTitle = firstTitle
+      if (!requestedTitle) cachedSheetTitle = firstTitle
       return firstTitle
     }
   } catch (err) {
     console.warn('Could not query spreadsheet sheet title, using fallback:', err)
   }
 
-  cachedSheetTitle = target
+  if (!requestedTitle) cachedSheetTitle = target
   return target
 }
 
@@ -290,146 +305,213 @@ async function ensureHeaders(sheets: any, spreadsheetId: string, sheetTitle: str
 }
 
 /**
- * 1. เพิ่มพนักงานใหม่ 1 คนลง Google Sheet (Append Row)
+ * ขยายจำนวนแถวของแท็บอัตโนมัติหากพื้นที่แถวใกล้เต็ม
  */
-export async function appendEmployeeToSheet(emp: Employee, requestedTitle?: string) {
+async function ensureSheetCapacity(
+  sheets: any,
+  spreadsheetId: string,
+  sheetTitle: string,
+  neededRows: number
+) {
   try {
-    const client = getSheetsClient()
-    if (!client) {
-      console.warn('Google Sheets sync skipped: missing env credentials')
-      return
-    }
-
-    const { sheets, spreadsheetId } = client
-    const sheetTitle = await resolveSheetTitle(sheets, spreadsheetId, requestedTitle)
-    await ensureHeaders(sheets, spreadsheetId, sheetTitle)
-
-    const rowData = employeeToRow(emp)
-    const safeTitle = escapeSheetTitle(sheetTitle)
-
-    await sheets.spreadsheets.values.append({
+    const meta = await sheets.spreadsheets.get({
       spreadsheetId,
-      range: `${safeTitle}!A2:Y`,
-      valueInputOption: 'USER_ENTERED',
-      insertDataOption: 'INSERT_ROWS',
-      requestBody: {
-        values: [rowData],
-      },
+      fields: 'sheets.properties(sheetId,title,gridProperties)',
     })
-  } catch (err: any) {
-    console.error('Google Sheets appendEmployeeToSheet error:', err?.message || err)
+    const sheet = (meta.data.sheets || []).find(
+      (s: any) => s.properties?.title === sheetTitle
+    )
+    const sheetId = sheet?.properties?.sheetId
+    const currentRows = sheet?.properties?.gridProperties?.rowCount || 0
+    const currentCols = sheet?.properties?.gridProperties?.columnCount || 25
+
+    if (sheetId !== undefined && currentRows < neededRows) {
+      await sheets.spreadsheets.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+          requests: [
+            {
+              updateSheetProperties: {
+                properties: {
+                  sheetId,
+                  gridProperties: {
+                    rowCount: neededRows + 500,
+                    columnCount: Math.max(currentCols, 25),
+                  },
+                },
+                fields: 'gridProperties(rowCount,columnCount)',
+              },
+            },
+          ],
+        },
+      })
+    }
+  } catch (err) {
+    console.warn('Google Sheets ensureSheetCapacity warning:', err)
   }
 }
 
 /**
- * 2. อัปเดตข้อมูลพนักงานใน Google Sheet (Update Specific Row)
- * ค้นหาแถวด้วย Column B (รหัสพนักงาน) หรือ Column J (เลขบัตรประชาชน)
- * หากพบจะเขียนทับเฉพาะแถวนั้น (A{row}:Y{row}) ถ้าไม่พบจะ append ต่อท้าย
+ * ดึงดัชนีแถวพนักงานทั้งหมดใน Google Sheet ด้วยการเรียก API เพียง 1 ครั้ง (batchGet A:B และ J:J)
  */
-export async function updateEmployeeInSheet(emp: Employee, requestedTitle?: string) {
-  try {
-    const client = getSheetsClient()
-    if (!client) {
-      console.warn('Google Sheets sync skipped: missing env credentials')
-      return
+export async function getSheetEmployeeIndex(
+  sheets: any,
+  spreadsheetId: string,
+  sheetTitle: string
+): Promise<SheetEmployeeIndex> {
+  const safeTitle = escapeSheetTitle(sheetTitle)
+  const res = await sheets.spreadsheets.values.batchGet({
+    spreadsheetId,
+    ranges: [`${safeTitle}!A:B`, `${safeTitle}!J:J`],
+  })
+
+  const colAB: string[][] = res.data.valueRanges?.[0]?.values || []
+  const colJ: string[][] = res.data.valueRanges?.[1]?.values || []
+  const maxLen = Math.max(colAB.length, colJ.length)
+
+  const poIdToRow = new Map<string, number>()
+  const idCardToRow = new Map<string, number>()
+  const rowMeta = new Map<number, { timestamp: string; poId: string }>()
+
+  for (let i = 0; i < maxLen; i++) {
+    const ts = (colAB[i]?.[0] || '').trim()
+    const poId = (colAB[i]?.[1] || '').trim()
+    const idCardRaw = (colJ[i]?.[0] || '').trim()
+
+    // ข้ามแถวหัวข้อ (Importrange / Header)
+    if (
+      ts === 'Timestamp' ||
+      ts === 'Importrange' ||
+      poId === 'รหัสพนักงาน' ||
+      idCardRaw === 'เลขบัตรประชาชน'
+    ) {
+      continue
     }
 
-    const { sheets, spreadsheetId } = client
-    const sheetTitle = await resolveSheetTitle(sheets, spreadsheetId, requestedTitle)
-    await ensureHeaders(sheets, spreadsheetId, sheetTitle)
+    const cleanId = idCardRaw.replace(/[^0-9]/g, '')
+    if (!poId && !cleanId) continue
 
-    const safeTitle = escapeSheetTitle(sheetTitle)
+    const rowNum = i + 1 // 1-based row number in Google Sheet
+    if (poId) poIdToRow.set(poId, rowNum)
+    if (cleanId) idCardToRow.set(cleanId, rowNum)
+    rowMeta.set(rowNum, { timestamp: ts, poId })
+  }
 
-    let targetRowIndex = -1 // 1-based index
-    const targetPoId = emp.po_id?.trim()
-    const cleanIdCard = emp.id_card?.replace(/[^0-9]/g, '')
+  return {
+    poIdToRow,
+    idCardToRow,
+    rowMeta,
+    lastRowNumber: maxLen,
+    uniqueIdCount: idCardToRow.size,
+  }
+}
 
-    // 1. ค้นหาแถวด้วย Column B (รหัสพนักงาน / po_id) ก่อน (ดึงเฉพาะ 1 คอลัมน์ เร็วมาก)
-    if (targetPoId) {
-      const resB = await sheets.spreadsheets.values.get({
-        spreadsheetId,
-        range: `${safeTitle}!B:B`,
-      })
-      const rowsB: string[][] = resB.data.values || []
-      for (let i = 1; i < rowsB.length; i++) {
-        if (rowsB[i][0] && rowsB[i][0].trim() === targetPoId) {
-          targetRowIndex = i + 1
-          break
-        }
-      }
-    }
+/**
+ * Reconcile พนักงานหลายคนพร้อมกันแบบ Batch (ใช้ API รวมเพียง 2-3 ครั้ง ไม่ติด Rate Limit)
+ * - หากพบแถวเดิม (เช็คจาก po_id หรือ id_card): อัปเดตทับแถวเดิมผ่าน batchUpdate
+ * - หากยังไม่พบใน Sheet: ต่อท้ายแถวใหม่แบบชุดผ่าน append (ไม่สร้างแถวซ้ำ)
+ */
+export async function reconcileEmployeesToSheet(
+  employees: Employee[],
+  options?: {
+    requestedTitle?: string
+    skipIfTimestampMatches?: boolean
+    existingIndex?: SheetEmployeeIndex
+  }
+): Promise<ReconcileResult> {
+  const client = getSheetsClient()
+  if (!client) {
+    console.warn('Google Sheets sync skipped: missing env credentials')
+    return { updated: 0, appended: 0, skipped: 0, sheetIndex: null }
+  }
 
-    // 2. หากยังไม่พบด้วย po_id ให้ค้นหาด้วย Column J (เลขบัตรประชาชน / id_card)
-    if (targetRowIndex === -1 && cleanIdCard) {
-      const resJ = await sheets.spreadsheets.values.get({
-        spreadsheetId,
-        range: `${safeTitle}!J:J`,
-      })
-      const rowsJ: string[][] = resJ.data.values || []
-      for (let i = 1; i < rowsJ.length; i++) {
-        const rowIdCard = rowsJ[i][0]?.replace(/[^0-9]/g, '')
-        if (rowIdCard && rowIdCard === cleanIdCard) {
-          targetRowIndex = i + 1
-          break
-        }
-      }
+  if (employees.length === 0) {
+    return { updated: 0, appended: 0, skipped: 0, sheetIndex: options?.existingIndex || null }
+  }
+
+  const { sheets, spreadsheetId } = client
+  const sheetTitle = await resolveSheetTitle(sheets, spreadsheetId, options?.requestedTitle)
+  await ensureHeaders(sheets, spreadsheetId, sheetTitle)
+
+  const safeTitle = escapeSheetTitle(sheetTitle)
+  const index =
+    options?.existingIndex || (await getSheetEmployeeIndex(sheets, spreadsheetId, sheetTitle))
+
+  const updates: { range: string; values: (string | number | null)[][] }[] = []
+  const rowsToAppend: (string | number | null)[][] = []
+  const queuedUpdateRows = new Set<number>()
+  const seenNewPoIds = new Set<string>()
+  const seenNewIdCards = new Set<string>()
+  let skipped = 0
+
+  for (const emp of employees) {
+    const targetPoId = emp.po_id?.trim() || ''
+    const cleanIdCard = emp.id_card?.replace(/[^0-9]/g, '') || ''
+
+    let targetRowIndex = -1
+    if (targetPoId && index.poIdToRow.has(targetPoId)) {
+      targetRowIndex = index.poIdToRow.get(targetPoId)!
+    } else if (cleanIdCard && index.idCardToRow.has(cleanIdCard)) {
+      targetRowIndex = index.idCardToRow.get(cleanIdCard)!
     }
 
     const rowData = employeeToRow(emp)
 
     if (targetRowIndex > 0) {
-      // พบแถวเดิม -> เขียนทับเฉพาะแถวนั้น (A{row}:Y{row})
-      await sheets.spreadsheets.values.update({
-        spreadsheetId,
+      if (queuedUpdateRows.has(targetRowIndex)) continue
+
+      if (options?.skipIfTimestampMatches) {
+        const meta = index.rowMeta.get(targetRowIndex)
+        const expectedTs = String(rowData[0] ?? '').replace(/^'/, '').trim()
+        if (meta && meta.timestamp === expectedTs && meta.poId === targetPoId) {
+          skipped++
+          continue
+        }
+      }
+
+      queuedUpdateRows.add(targetRowIndex)
+      updates.push({
         range: `${safeTitle}!A${targetRowIndex}:Y${targetRowIndex}`,
-        valueInputOption: 'USER_ENTERED',
-        requestBody: {
-          values: [rowData],
-        },
+        values: [rowData],
       })
     } else {
-      // ไม่พบแถวเดิม -> เพิ่มแถวใหม่ต่อท้าย
-      await sheets.spreadsheets.values.append({
-        spreadsheetId,
-        range: `${safeTitle}!A2:Y`,
-        valueInputOption: 'USER_ENTERED',
-        insertDataOption: 'INSERT_ROWS',
-        requestBody: {
-          values: [rowData],
-        },
-      })
+      // กันการ append แถวซ้ำภายในรอบเดียวกัน
+      if (
+        (cleanIdCard && seenNewIdCards.has(cleanIdCard)) ||
+        (targetPoId && seenNewPoIds.has(targetPoId))
+      ) {
+        continue
+      }
+      if (cleanIdCard) seenNewIdCards.add(cleanIdCard)
+      if (targetPoId) seenNewPoIds.add(targetPoId)
+      rowsToAppend.push(rowData)
     }
-  } catch (err: any) {
-    console.error('Google Sheets updateEmployeeInSheet error:', err?.message || err)
   }
-}
 
-/**
- * 3. Sync พนักงานเป็นชุด (Batch Sync / Full Initial Sync)
- */
-export async function syncBatchEmployeesToSheet(
-  employees: Employee[],
-  requestedTitle?: string
-) {
-  try {
-    const client = getSheetsClient()
-    if (!client) {
-      throw new Error('Google Sheets credentials are not configured in environment')
-    }
+  // 1. Batch Update แถวเดิมที่มีอยู่แล้ว
+  const CHUNK_SIZE = 500
+  for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+    const chunk = updates.slice(i, i + CHUNK_SIZE)
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId,
+      requestBody: {
+        valueInputOption: 'USER_ENTERED',
+        data: chunk,
+      },
+    })
+  }
 
-    const { sheets, spreadsheetId } = client
-    const sheetTitle = await resolveSheetTitle(sheets, spreadsheetId, requestedTitle)
-    await ensureHeaders(sheets, spreadsheetId, sheetTitle)
+  // 2. Batch Append แถวใหม่ที่ยังไม่มีใน Sheet
+  if (rowsToAppend.length > 0) {
+    await ensureSheetCapacity(
+      sheets,
+      spreadsheetId,
+      sheetTitle,
+      index.lastRowNumber + rowsToAppend.length
+    )
 
-    if (employees.length === 0) return { count: 0 }
-
-    const safeTitle = escapeSheetTitle(sheetTitle)
-    const rowsData = employees.map(employeeToRow)
-
-    // แบ่ง chunk ทีละ 500 เพื่อความเสถียรของ network payload
-    const CHUNK_SIZE = 500
-    for (let i = 0; i < rowsData.length; i += CHUNK_SIZE) {
-      const chunk = rowsData.slice(i, i + CHUNK_SIZE)
+    for (let i = 0; i < rowsToAppend.length; i += CHUNK_SIZE) {
+      const chunk = rowsToAppend.slice(i, i + CHUNK_SIZE)
       await sheets.spreadsheets.values.append({
         spreadsheetId,
         range: `${safeTitle}!A2:Y`,
@@ -440,8 +522,61 @@ export async function syncBatchEmployeesToSheet(
         },
       })
     }
+  }
 
-    return { count: employees.length }
+  return {
+    updated: updates.length,
+    appended: rowsToAppend.length,
+    skipped,
+    sheetIndex: index,
+  }
+}
+
+/**
+ * 1. เพิ่มพนักงานใหม่ 1 คนลง Google Sheet (ตรวจกันซ้ำก่อนเพิ่ม เพื่อรองรับกรณี Webhook/Cron ทำงานร่วมกัน)
+ */
+export async function appendEmployeeToSheet(emp: Employee, requestedTitle?: string) {
+  try {
+    await reconcileEmployeesToSheet([emp], {
+      requestedTitle,
+      skipIfTimestampMatches: false,
+    })
+  } catch (err: any) {
+    console.error('Google Sheets appendEmployeeToSheet error:', err?.message || err)
+  }
+}
+
+/**
+ * 2. อัปเดตข้อมูลพนักงานใน Google Sheet (Update Specific Row หรือ Append หากยังไม่พบ)
+ */
+export async function updateEmployeeInSheet(emp: Employee, requestedTitle?: string) {
+  try {
+    await reconcileEmployeesToSheet([emp], {
+      requestedTitle,
+      skipIfTimestampMatches: false,
+    })
+  } catch (err: any) {
+    console.error('Google Sheets updateEmployeeInSheet error:', err?.message || err)
+  }
+}
+
+/**
+ * 3. Sync พนักงานเป็นชุด (Batch Reconcile — ป้องกันแถวซ้ำอัตโนมัติ)
+ */
+export async function syncBatchEmployeesToSheet(
+  employees: Employee[],
+  requestedTitle?: string
+) {
+  try {
+    const result = await reconcileEmployeesToSheet(employees, {
+      requestedTitle,
+      skipIfTimestampMatches: false,
+    })
+    return {
+      count: result.updated + result.appended,
+      updated: result.updated,
+      appended: result.appended,
+    }
   } catch (err: any) {
     console.error('Google Sheets syncBatchEmployeesToSheet error:', err)
     throw err

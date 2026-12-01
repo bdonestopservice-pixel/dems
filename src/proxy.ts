@@ -7,6 +7,7 @@ const SECRET = new TextEncoder().encode(
 )
 
 const PUBLIC_PATHS = ['/login']
+const PUBLIC_API_PREFIXES = ['/api/auth', '/api/cron', '/api/webhooks']
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
@@ -16,8 +17,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next()
   }
 
-  // Allow API auth route
-  if (pathname.startsWith('/api/auth')) {
+  // Allow auth, cron, and webhook API routes (each validates its own credentials/headers)
+  if (PUBLIC_API_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
     return NextResponse.next()
   }
 
@@ -40,6 +41,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|api/auth).*)',
+    '/((?!_next/static|_next/image|favicon.ico|api/auth|api/cron|api/webhooks).*)',
   ],
 }
