@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { verifySession } from '@/lib/auth/session'
+import { verifySessionToken, invalidateUserSessionCache, COOKIE_NAME } from '@/lib/auth/session'
 import { recordAuditLog } from '@/lib/audit-log'
 
 export async function POST(request: NextRequest) {
-  const token = request.cookies.get('dems_session')?.value
-  const session = token ? await verifySession(token) : null
+  const token = request.cookies.get(COOKIE_NAME)?.value
+  const session = token ? await verifySessionToken(token) : null
 
   if (session) {
+    invalidateUserSessionCache(session.userId)
     recordAuditLog({
       request,
       session,
@@ -20,6 +21,6 @@ export async function POST(request: NextRequest) {
   }
 
   const response = NextResponse.json({ success: true })
-  response.cookies.delete('dems_session')
+  response.cookies.delete(COOKIE_NAME)
   return response
 }

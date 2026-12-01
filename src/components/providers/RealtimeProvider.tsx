@@ -81,9 +81,12 @@ export function RealtimeProvider({ initialSession, children }: RealtimeProviderP
       const res = await fetch('/api/auth/me', {
         headers: { 'Cache-Control': 'no-cache' },
       })
-      if (!res.ok) {
+      if (res.status === 401) {
         // Session invalid (e.g. password changed or user deactivated)
         router.push('/login')
+        return null
+      }
+      if (!res.ok) {
         return null
       }
       const data = await res.json()

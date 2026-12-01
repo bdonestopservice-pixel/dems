@@ -7,6 +7,7 @@ import {
   normalizeWarehousesInput,
 } from '@/lib/auth/user-management-auth'
 import { getUserManagementActor } from '@/lib/auth/user-management-server'
+import { invalidateUserSessionCache } from '@/lib/auth/session'
 import bcrypt from 'bcryptjs'
 
 export const dynamic = 'force-dynamic'
@@ -193,6 +194,9 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
+  // ล้างแคชสิทธิ์ของผู้ใช้ทันทีเพื่อให้การเปลี่ยนรหัส/ปิดบัญชี/ปรับคลังมีผลทันทีใน 0ms
+  invalidateUserSessionCache(id)
+
   const userChanges = buildFieldChanges(prevUser, data, [
     { key: 'name', label: 'ชื่อผู้ใช้งาน' },
     { key: 'email', label: 'อีเมล' },
@@ -269,6 +273,8 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
 
   const { error } = await supabase.from('users').delete().eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+
+  invalidateUserSessionCache(id)
 
   recordAuditLog({
     request,
