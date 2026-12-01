@@ -200,13 +200,17 @@ export async function POST(request: NextRequest) {
     }
     const ids = Array.from(notes.keys())
 
-    // ตรวจสอบสถานะติดแบล็กลิสต์ (ห้ามเพิ่มพนักงานที่ติดแบล็กลิสต์เข้าสู่ Namelist เด็ดขาด)
-    const { data: empCheck } = await supabase
-      .from('employees')
-      .select('id, first_name, last_name, note, is_blacklisted')
-      .in('id', ids)
+    // ตรวจสอบสถานะติดแบล็กลิสต์ (แบ่ง chunk ทีละ 150 กัน URL ยาวเกินเมื่อเพิ่มหลายคน)
+    const empCheck: any[] = []
+    for (const part of chunk(ids, 150)) {
+      const { data: partEmps } = await supabase
+        .from('employees')
+        .select('id, first_name, last_name, note, is_blacklisted')
+        .in('id', part)
+      if (partEmps) empCheck.push(...partEmps)
+    }
 
-    const blacklisted = (empCheck || []).find((e: any) => {
+    const blacklisted = empCheck.find((e: any) => {
       if (e.is_blacklisted) return true
       if (e.note && e.note.includes('__BLACKLIST__:')) return true
       return false
@@ -256,14 +260,46 @@ export async function POST(request: NextRequest) {
       created_by: session.userId,
     }))
 
-    const { error: insErr } = await supabase.from('namelist').insert(rows)
+    // ใช้ upsert + ignoreDuplicates เพื่อป้องกัน Error 500 กรณีมีคนกดบันทึกวัน+กะเดียวกันพร้อมกัน
+    const { data: insertedRows, error: insErr } = await supabase
+      .from('namelist')
+      .upsert(rows, { onConflict: 'date,employee_id,shift_id', ignoreDuplicates: true })
+      .select('employee_id')
+
+    let insertedIds: string[] = []
     if (insErr) {
+      if (insErr.code === '23505') {
+        return NextResponse.json(
+          {
+            error: 'พนักงานที่เลือกถูกเพิ่มเข้า Namelist ของวันที่และกะนี้ไปแล้วโดยผู้ใช้งานอื่น',
+            duplicates: Array.from(duplicates),
+          },
+          { status: 409 }
+        )
+      }
       console.error('Error inserting namelist:', insErr)
       return NextResponse.json({ error: insErr.message }, { status: 500 })
+    } else {
+      insertedIds = (insertedRows || []).map((r: any) => r.employee_id)
     }
 
-    const sampleEmps = (empCheck || [])
-      .filter((e: any) => toInsert.includes(e.id))
+    const insertedSet = new Set(insertedIds)
+    for (const id of toInsert) {
+      if (!insertedSet.has(id)) duplicates.add(id)
+    }
+
+    if (insertedIds.length === 0) {
+      return NextResponse.json(
+        {
+          error: 'พนักงานที่เลือกมีชื่ออยู่ใน Namelist ของวันที่และกะนี้แล้วทั้งหมด',
+          duplicates: Array.from(duplicates),
+        },
+        { status: 409 }
+      )
+    }
+
+    const sampleEmps = empCheck
+      .filter((e: any) => insertedSet.has(e.id))
       .slice(0, 5)
       .map((e: any) => `${e.first_name} ${e.last_name}`)
     recordAuditLog({
@@ -274,12 +310,12 @@ export async function POST(request: NextRequest) {
       warehouse: dept.warehouse,
       targetId: department_id,
       targetName: `${dept.name || '—'} (${shift.start_time}–${shift.end_time}) · ${date}`,
-      summary: `เพิ่มรายชื่อเข้า Namelist วันที่ ${date} แผนก ${dept.name || '—'} กะ ${shift.start_time}–${shift.end_time} จำนวน ${toInsert.length} คน`,
+      summary: `เพิ่มรายชื่อเข้า Namelist วันที่ ${date} แผนก ${dept.name || '—'} กะ ${shift.start_time}–${shift.end_time} จำนวน ${insertedIds.length} คน`,
       meta: {
         date,
         department: dept.name,
         shift: `${shift.start_time}–${shift.end_time}`,
-        inserted_count: toInsert.length,
+        inserted_count: insertedIds.length,
         duplicate_count: duplicates.size,
         sample_employees: sampleEmps,
       },
@@ -287,7 +323,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      inserted_count: toInsert.length,
+      inserted_count: insertedIds.length,
       duplicate_count: duplicates.size,
       duplicates: Array.from(duplicates),
     })
