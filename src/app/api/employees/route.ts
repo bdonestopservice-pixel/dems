@@ -345,32 +345,45 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // 3. Fallback PO-id generation if DB sequence isn't assigned by default
-    let assignedPoId = body.po_id
-    if (!assignedPoId) {
-      try {
-        // Query current max numeric po_id
-        const { data: maxEmp } = await supabase
-          .from('employees')
-          .select('po_id')
-          .like('po_id', 'PO%')
-          .order('po_id', { ascending: false })
-          .limit(1)
-          .maybeSingle()
+    // 3. Generate PO-id atomically via PostgreSQL RPC (with numeric-safe fallback & retry)
+    const manualPoId = typeof body.po_id === 'string' ? body.po_id.trim() : ''
 
-        if (maxEmp?.po_id) {
-          const numPart = parseInt(maxEmp.po_id.replace(/^PO/i, ''), 10)
-          if (!isNaN(numPart)) {
-            // Keep at least 112025 (the reserved range boundary PO110025 - PO112024)
-            const nextNum = Math.max(112025, numPart + 1)
-            assignedPoId = `PO${nextNum}`
+    const resolveNextPoId = async (minFloor: number): Promise<string | undefined> => {
+      try {
+        const { data: rpcPoId, error: rpcErr } = await supabase.rpc('generate_next_po_id')
+        if (!rpcErr && typeof rpcPoId === 'string' && rpcPoId.trim()) {
+          const rpcNum = parseInt(rpcPoId.trim().replace(/^PO/i, ''), 10)
+          if (!isNaN(rpcNum) && rpcNum >= minFloor) {
+            return rpcPoId.trim()
           }
         }
       } catch {}
+
+      try {
+        // Fallback if RPC is not installed yet: compute max numerically (handles >= 7 digits too)
+        const { data: poRows } = await supabase
+          .from('employees')
+          .select('po_id')
+          .or('po_id.gte.PO112025,po_id.like.PO_______%')
+          .limit(5000)
+
+        let maxNum = minFloor - 1
+        for (const row of poRows || []) {
+          if (typeof row.po_id === 'string' && /^PO\d+$/i.test(row.po_id)) {
+            const numPart = parseInt(row.po_id.slice(2), 10)
+            if (!isNaN(numPart) && numPart > maxNum) {
+              maxNum = numPart
+            }
+          }
+        }
+        return `PO${Math.max(minFloor, maxNum + 1)}`
+      } catch {
+        return undefined
+      }
     }
 
-    // 4. Insert record
-    const insertPayload: any = {
+    // 4. Insert record (retry automatically if concurrent request claimed the same po_id)
+    const baseInsertPayload: Record<string, unknown> = {
       id_card: cleanIdCard,
       prefix,
       first_name: first_name.trim(),
@@ -404,19 +417,40 @@ export async function POST(request: NextRequest) {
       is_active: true,
     }
 
-    if (assignedPoId) {
-      insertPayload.po_id = assignedPoId
-    }
+    let newEmp: any = null
+    let insertErr: any = null
+    let nextFloor = 112025
+    const maxAttempts = manualPoId ? 1 : 5
 
-    const { data: newEmp, error: insertErr } = await supabase
-      .from('employees')
-      .insert(insertPayload)
-      .select(`
-        *,
-        warehouses:warehouse (id, name),
-        banks:bank_id (id, name, code)
-      `)
-      .single()
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const assignedPoId = manualPoId || (await resolveNextPoId(nextFloor))
+      const insertPayload = assignedPoId
+        ? { ...baseInsertPayload, po_id: assignedPoId }
+        : baseInsertPayload
+
+      const res = await supabase
+        .from('employees')
+        .insert(insertPayload)
+        .select(`
+          *,
+          warehouses:warehouse (id, name),
+          banks:bank_id (id, name, code)
+        `)
+        .single()
+
+      newEmp = res.data
+      insertErr = res.error
+
+      if (!insertErr) break
+
+      // Retry only when unique constraint collided on po_id (not id_card)
+      const isPoCollision =
+        insertErr.code === '23505' && String(insertErr.message || '').includes('po_id')
+      if (!isPoCollision) break
+
+      const collidedNum = assignedPoId ? parseInt(assignedPoId.replace(/^PO/i, ''), 10) : NaN
+      nextFloor = !isNaN(collidedNum) ? Math.max(nextFloor + 1, collidedNum + 1) : nextFloor + 1
+    }
 
     if (insertErr) {
       console.error('Insert employee error:', insertErr)
