@@ -15,6 +15,29 @@ export default function LoginPage() {
   const [rememberMe, setRememberMe] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [lockoutSeconds, setLockoutSeconds] = useState(0)
+  const [lockoutReason, setLockoutReason] = useState<'email' | 'ip' | null>(null)
+
+  // นับถอยหลังเวลารอเมื่อติด Rate Limit (429)
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return
+    const timer = window.setInterval(() => {
+      setLockoutSeconds((prev) => {
+        if (prev <= 1) {
+          setLockoutReason(null)
+          return 0
+        }
+        return prev - 1
+      })
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [lockoutSeconds > 0])
+
+  const formatCountdown = (sec: number) => {
+    const m = Math.floor(sec / 60)
+    const s = sec % 60
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  }
 
   // เติมอีเมลที่เคยจดจำไว้
   useEffect(() => {
@@ -42,6 +65,10 @@ export default function LoginPage() {
       const data = await res.json()
 
       if (!res.ok) {
+        if (res.status === 429 && typeof data.retryAfterSeconds === 'number' && data.retryAfterSeconds > 0) {
+          setLockoutSeconds(data.retryAfterSeconds)
+          setLockoutReason(data.reason === 'ip' ? 'ip' : 'email')
+        }
         const errorText = data.message
           ? `${data.error} (${data.message})`
           : data.error || 'เข้าสู่ระบบไม่สำเร็จ กรุณาตรวจสอบอีเมลและรหัสผ่าน'
@@ -148,7 +175,13 @@ export default function LoginPage() {
                     name="username"
                     type="text"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value)
+                      if (lockoutReason === 'email') {
+                        setLockoutSeconds(0)
+                        setLockoutReason(null)
+                      }
+                    }}
                     placeholder="name@peopleone.co.th"
                     className={styles.inputField}
                     required
@@ -212,12 +245,18 @@ export default function LoginPage() {
               {error && <div className={styles.errorBox}>{error}</div>}
 
               {/* Submit Button */}
-              <button type="submit" disabled={loading} className={styles.submitBtn}>
+              <button
+                type="submit"
+                disabled={loading || lockoutSeconds > 0}
+                className={styles.submitBtn}
+              >
                 {loading ? (
                   <>
                     <Loader2 size={17} className="animate-spin" />
                     <span>กำลังเข้าสู่ระบบ...</span>
                   </>
+                ) : lockoutSeconds > 0 ? (
+                  <span>กรุณารออีก {formatCountdown(lockoutSeconds)}</span>
                 ) : (
                   <>
                     <span>เข้าสู่ระบบ</span>

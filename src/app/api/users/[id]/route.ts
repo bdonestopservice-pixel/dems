@@ -8,6 +8,7 @@ import {
 } from '@/lib/auth/user-management-auth'
 import { getUserManagementActor } from '@/lib/auth/user-management-server'
 import { invalidateUserSessionCache } from '@/lib/auth/session'
+import { clearLoginRateLimit } from '@/lib/auth/login-rate-limit'
 import bcrypt from 'bcryptjs'
 
 export const dynamic = 'force-dynamic'
@@ -196,6 +197,10 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
   // ล้างแคชสิทธิ์ของผู้ใช้ทันทีเพื่อให้การเปลี่ยนรหัส/ปิดบัญชี/ปรับคลังมีผลทันทีใน 0ms
   invalidateUserSessionCache(id)
+  // หากมีการรีเซ็ตรหัสผ่านหรือเปิดใช้งานบัญชี ให้ปลดล็อก Login Rate Limit ของอีเมลนี้ทันที
+  if (passwordChanged || body.is_active === true) {
+    clearLoginRateLimit(data.email)
+  }
 
   const userChanges = buildFieldChanges(prevUser, data, [
     { key: 'name', label: 'ชื่อผู้ใช้งาน' },

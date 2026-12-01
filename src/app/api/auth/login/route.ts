@@ -1,39 +1,88 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { createSession } from '@/lib/auth/session'
+import {
+  extractLoginClientIp,
+  checkFastInMemoryIpLimit,
+  checkPersistentLoginLimit,
+  recordLoginFailureInMemory,
+  clearLoginRateLimit,
+} from '@/lib/auth/login-rate-limit'
 import { recordAuditLog } from '@/lib/audit-log'
 import bcrypt from 'bcryptjs'
 
 export async function POST(request: NextRequest) {
   try {
     const { email, password, rememberMe } = await request.json()
+    const trimmedEmail = typeof email === 'string' ? email.trim() : ''
 
-    if (!email || !password) {
+    if (!trimmedEmail || !password) {
       return NextResponse.json({ error: 'กรุณากรอกอีเมลและรหัสผ่าน' }, { status: 400 })
+    }
+
+    const clientIp = extractLoginClientIp(request)
+
+    // Layer 1: กัน Bot Flood จาก IP เดียวกันทันทีใน 0ms (ก่อนแตะ DB / bcrypt)
+    const fastIpCheck = checkFastInMemoryIpLimit(clientIp)
+    if (!fastIpCheck.allowed) {
+      return NextResponse.json(
+        {
+          error: fastIpCheck.message,
+          retryAfterSeconds: fastIpCheck.retryAfterSeconds,
+          reason: fastIpCheck.reason,
+        },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(fastIpCheck.retryAfterSeconds) },
+        }
+      )
     }
 
     const supabase = createServerSupabaseClient()
 
-    // Find user by email
+    // Find user by email (ดึง updated_at มาด้วย เพื่อปลดล็อกทันทีเมื่อ Super Admin รีเซ็ตรหัสผ่านให้)
     const { data: user, error } = await supabase
       .from('users')
-      .select('id, name, email, password, role, warehouses, is_active')
-      .eq('email', email)
-      .single()
+      .select('id, name, email, password, role, warehouses, is_active, updated_at')
+      .eq('email', trimmedEmail)
+      .maybeSingle()
+
+    // Layer 2: ตรวจ Rate Limit แบบข้าม Serverless Instance (5 ครั้ง/บัญชี หรือ 20 ครั้ง/IP ใน 15 นาที) ก่อนรัน bcrypt
+    const rateLimit = await checkPersistentLoginLimit({
+      ip: clientIp,
+      email: trimmedEmail,
+      userUpdatedAt: user?.updated_at ?? null,
+    })
+
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: rateLimit.message,
+          retryAfterSeconds: rateLimit.retryAfterSeconds,
+          reason: rateLimit.reason,
+        },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) },
+        }
+      )
+    }
 
     if (error || !user) {
+      recordLoginFailureInMemory(clientIp, trimmedEmail)
       recordAuditLog({
         request,
-        actor: { userId: null, name: email, email, role: 'unknown' },
+        actor: { userId: null, name: trimmedEmail, email: trimmedEmail, role: 'unknown' },
         action: 'LOGIN_FAILED',
         menu: 'auth',
-        summary: `พยายามเข้าสู่ระบบไม่สำเร็จ (ไม่พบบัญชี ${email})`,
+        summary: `พยายามเข้าสู่ระบบไม่สำเร็จ (ไม่พบบัญชี ${trimmedEmail})`,
         meta: { reason: 'ไม่พบบัญชีผู้ใช้งาน' },
       })
       return NextResponse.json({ error: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' }, { status: 401 })
     }
 
     if (!user.is_active) {
+      recordLoginFailureInMemory(clientIp, trimmedEmail)
       recordAuditLog({
         request,
         actor: { userId: user.id, name: user.name, email: user.email, role: user.role },
@@ -48,6 +97,7 @@ export async function POST(request: NextRequest) {
     // Verify password
     const isValidPassword = await bcrypt.compare(password, user.password)
     if (!isValidPassword) {
+      recordLoginFailureInMemory(clientIp, trimmedEmail)
       recordAuditLog({
         request,
         actor: { userId: user.id, name: user.name, email: user.email, role: user.role },
@@ -58,6 +108,9 @@ export async function POST(request: NextRequest) {
       })
       return NextResponse.json({ error: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง' }, { status: 401 })
     }
+
+    // ล็อกอินสำเร็จ -> ล้างตัวนับความผิดพลาดของบัญชีนี้
+    clearLoginRateLimit(user.email)
 
     // Create session token with password signature for invalidation on password change
     const pwSig = user.password.slice(-10)
