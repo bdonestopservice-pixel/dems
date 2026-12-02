@@ -21,6 +21,34 @@ export function hhmm(t?: string | null): string {
   return t ? t.slice(0, 5) : ''
 }
 
+/**
+ * แปลงเวลาเริ่มกะเป็นลำดับนาทีตามรอบวันทำงาน (Operational Workday Order)
+ * กะแรกของวันเริ่มที่ 06:00 (0) → 23:59 (1079) → 24:00/00:00 (1080) → 05:59 ของอีกวัน (1439)
+ * เพื่อให้เรียงตรงตามใบลงเวลาจริง (เช่น 06:00, 08:00, ..., 23:00, 24:00, 01:00, 03:00, ..., 05:00)
+ */
+export function getWorkdayShiftSortOrder(timeStr?: string | null): number {
+  if (!timeStr) return 99999
+  const parts = timeStr.trim().split(':')
+  const h = parseInt(parts[0], 10)
+  const m = parseInt(parts[1] || '0', 10)
+  if (isNaN(h) || isNaN(m)) return 99999
+  const normalizedHour = h === 24 ? 0 : h
+  const minutes = normalizedHour * 60 + m
+  return minutes >= 360 ? minutes - 360 : minutes + (1440 - 360)
+}
+
+/** เปรียบเทียบลำดับกะทำงานตามรอบวัน (06:00 → 05:59 ของอีกวัน) พร้อมเทียบเวลาเลิกกะกรณีเริ่มพร้อมกัน */
+export function compareWorkdayShift(
+  aStart?: string | null,
+  aEnd?: string | null,
+  bStart?: string | null,
+  bEnd?: string | null
+): number {
+  const diffStart = getWorkdayShiftSortOrder(aStart) - getWorkdayShiftSortOrder(bStart)
+  if (diffStart !== 0) return diffStart
+  return getWorkdayShiftSortOrder(aEnd) - getWorkdayShiftSortOrder(bEnd)
+}
+
 export function formatShiftRange(start?: string | null, end?: string | null): string {
   if (!start || !end) return '—'
   return `${hhmm(start)}–${hhmm(end)}`

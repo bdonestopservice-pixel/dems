@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { Download, X, Check, Loader2, FileSpreadsheet } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { formatShiftRange } from '@/lib/namelist'
+import { formatShiftRange, compareWorkdayShift } from '@/lib/namelist'
 import {
   exportNamelistToExcel,
   getShiftTypeCode,
@@ -114,7 +114,9 @@ export function ExportCustomerNamelistModal({
         existing.count += 1
       }
     }
-    return Array.from(map.values()).sort((a, b) => (a.start || '').localeCompare(b.start || ''))
+    return Array.from(map.values()).sort((a, b) =>
+      compareWorkdayShift(a.start, a.end, b.start, b.end)
+    )
   }, [entries, selectedDept])
 
   // รีเซ็ตกะที่เลือก หากกะนั้นไม่มีคนทำงานในแผนกใหม่ที่เลือก

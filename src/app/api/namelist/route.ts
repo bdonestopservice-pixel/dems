@@ -3,7 +3,13 @@ import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { verifySession } from '@/lib/auth/session'
 import { getLiveUserWarehouses } from '@/lib/auth/warehouse-auth'
 import { recordAuditLog } from '@/lib/audit-log'
-import { NAMELIST_SELECT, NAMELIST_SELECT_INNER_DEPT, mapNamelistRow, chunk } from '@/lib/namelist'
+import {
+  NAMELIST_SELECT,
+  NAMELIST_SELECT_INNER_DEPT,
+  mapNamelistRow,
+  chunk,
+  compareWorkdayShift,
+} from '@/lib/namelist'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -96,11 +102,12 @@ export async function GET(request: NextRequest) {
     entries = entries.filter((e) => !!e.warehouse && permitted.includes(e.warehouse))
   }
 
-  // เรียงตามเวลาเริ่มกะ แล้วตามรหัสพนักงาน
+  // เรียงตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน) แล้วตามแผนก และรหัสพนักงาน
   entries.sort((a, b) => {
-    const sa = a.shift_start || '99:99'
-    const sb = b.shift_start || '99:99'
-    if (sa !== sb) return sa.localeCompare(sb)
+    const shiftCmp = compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end)
+    if (shiftCmp !== 0) return shiftCmp
+    const deptCmp = (a.department_name || '').localeCompare(b.department_name || '')
+    if (deptCmp !== 0) return deptCmp
     return (a.po_id || '').localeCompare(b.po_id || '')
   })
 
