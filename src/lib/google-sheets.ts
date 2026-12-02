@@ -1,5 +1,10 @@
 import { google } from 'googleapis'
+import { after } from 'next/server'
 import type { Employee } from '@/types'
+import {
+  withGoogleSheetsSyncLock,
+  GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY,
+} from '@/lib/google-sheets-lock'
 
 /**
  * หัวคอลัมน์มาตรฐานสำหรับ Google Sheets แท็บ MasterDEMS (A ถึง Y รวม 25 คอลัมน์)
@@ -34,6 +39,9 @@ export const GOOGLE_SHEET_EMPLOYEE_HEADERS = [
 ]
 
 export const DEFAULT_SHEET_TITLE = 'MasterDEMS'
+export const GOOGLE_SHEETS_MAX_CELLS_LIMIT = 10_000_000
+const GOOGLE_SHEETS_CELL_WARNING_RATIO = 0.70
+
 let cachedSheetTitle: string | null = null
 let headersEnsured = false
 
@@ -45,11 +53,63 @@ export interface SheetEmployeeIndex {
   uniqueIdCount: number
 }
 
+export interface SpreadsheetHealth {
+  sheetTitle: string
+  sheetRowCount: number
+  sheetColumnCount: number
+  totalSpreadsheetCells: number
+  maxCellsLimit: number
+  percentOfLimit: number
+  nearLimitWarning: boolean
+}
+
 export interface ReconcileResult {
   updated: number
   appended: number
   skipped: number
+  busy?: boolean
   sheetIndex: SheetEmployeeIndex | null
+}
+
+function isRetryableGoogleError(err: any): boolean {
+  const status = Number(err?.code || err?.status || err?.response?.status || 0)
+  if ([429, 500, 502, 503, 504].includes(status)) return true
+  const msg = String(err?.message || '').toLowerCase()
+  return (
+    msg.includes('rate limit') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('socket hang up')
+  )
+}
+
+/**
+ * ห่อคำสั่งเรียก Google Sheets API ด้วย Exponential Backoff Retry (กัน 429 Rate Limit / 503 ชั่วคราว)
+ */
+export async function withGoogleApiRetry<T>(
+  fn: () => Promise<T>,
+  label = 'Google Sheets API',
+  maxRetries = 3
+): Promise<T> {
+  let lastErr: unknown
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn()
+    } catch (err) {
+      lastErr = err
+      if (attempt === maxRetries || !isRetryableGoogleError(err)) {
+        throw err
+      }
+      const baseDelay = 600 * Math.pow(2, attempt) // 600ms, 1200ms, 2400ms
+      const jitter = Math.floor(Math.random() * 400)
+      console.warn(
+        `[${label}] Retryable Google API error (attempt ${attempt + 1}/${maxRetries}), retrying in ${baseDelay + jitter}ms...`
+      )
+      await new Promise((r) => setTimeout(r, baseDelay + jitter))
+    }
+  }
+  throw lastErr
 }
 
 /**
@@ -191,10 +251,14 @@ export async function resolveSheetTitle(
   if (cachedSheetTitle && !requestedTitle) return cachedSheetTitle
 
   try {
-    const meta = await sheets.spreadsheets.get({
-      spreadsheetId,
-      fields: 'sheets.properties.title',
-    })
+    const meta: any = await withGoogleApiRetry(
+      () =>
+        sheets.spreadsheets.get({
+          spreadsheetId,
+          fields: 'sheets.properties.title',
+        }),
+      'resolveSheetTitle'
+    )
     const allSheets: any[] = meta.data.sheets || []
 
     // ตรวจหาแท็บที่ตรงกับ target (แบบไม่สนเว้นวรรคหน้าหลังและพิมพ์เล็กใหญ่)
@@ -217,6 +281,62 @@ export async function resolveSheetTitle(
 
   if (!requestedTitle) cachedSheetTitle = target
   return target
+}
+
+/**
+ * ตรวจสอบสุขภาพความจุเซลล์ของไฟล์ Google Sheet เทียบกับขีดจำกัดสูงสุด 10,000,000 เซลล์ของ Google
+ */
+export async function getSpreadsheetHealth(
+  sheets: any,
+  spreadsheetId: string,
+  sheetTitle: string
+): Promise<SpreadsheetHealth | null> {
+  try {
+    const meta: any = await withGoogleApiRetry(
+      () =>
+        sheets.spreadsheets.get({
+          spreadsheetId,
+          fields: 'sheets.properties(sheetId,title,gridProperties)',
+        }),
+      'getSpreadsheetHealth'
+    )
+    const allSheets: any[] = meta.data.sheets || []
+    let totalCells = 0
+    let targetRows = 0
+    let targetCols = 25
+
+    for (const s of allSheets) {
+      const r = Number(s.properties?.gridProperties?.rowCount || 0)
+      const c = Number(s.properties?.gridProperties?.columnCount || 0)
+      totalCells += r * c
+      if (s.properties?.title === sheetTitle) {
+        targetRows = r
+        targetCols = c
+      }
+    }
+
+    const ratio = totalCells / GOOGLE_SHEETS_MAX_CELLS_LIMIT
+    const health: SpreadsheetHealth = {
+      sheetTitle,
+      sheetRowCount: targetRows,
+      sheetColumnCount: targetCols,
+      totalSpreadsheetCells: totalCells,
+      maxCellsLimit: GOOGLE_SHEETS_MAX_CELLS_LIMIT,
+      percentOfLimit: Math.round(ratio * 10000) / 100,
+      nearLimitWarning: ratio >= GOOGLE_SHEETS_CELL_WARNING_RATIO,
+    }
+
+    if (health.nearLimitWarning) {
+      console.warn(
+        `[Google Sheets Capacity Warning] Spreadsheet using ${health.totalSpreadsheetCells.toLocaleString()} / ${GOOGLE_SHEETS_MAX_CELLS_LIMIT.toLocaleString()} cells (${health.percentOfLimit}%)`
+      )
+    }
+
+    return health
+  } catch (err) {
+    console.warn('Google Sheets getSpreadsheetHealth warning:', err)
+    return null
+  }
 }
 
 /**
@@ -279,24 +399,32 @@ async function ensureHeaders(sheets: any, spreadsheetId: string, sheetTitle: str
   if (headersEnsured) return
   try {
     const safeTitle = escapeSheetTitle(sheetTitle)
-    const res = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: `${safeTitle}!A1:Y2`,
-    })
+    const res: any = await withGoogleApiRetry(
+      () =>
+        sheets.spreadsheets.values.get({
+          spreadsheetId,
+          range: `${safeTitle}!A1:Y2`,
+        }),
+      'ensureHeaders:get'
+    )
 
     const rows: string[][] = res.data.values || []
     const hasHeader = rows.some(
       (r) => r && (r[0]?.trim() === 'Timestamp' || r[1]?.trim() === 'รหัสพนักงาน')
     )
     if (!hasHeader && rows.length === 0) {
-      await sheets.spreadsheets.values.update({
-        spreadsheetId,
-        range: `${safeTitle}!A1:Y1`,
-        valueInputOption: 'USER_ENTERED',
-        requestBody: {
-          values: [GOOGLE_SHEET_EMPLOYEE_HEADERS],
-        },
-      })
+      await withGoogleApiRetry(
+        () =>
+          sheets.spreadsheets.values.update({
+            spreadsheetId,
+            range: `${safeTitle}!A1:Y1`,
+            valueInputOption: 'USER_ENTERED',
+            requestBody: {
+              values: [GOOGLE_SHEET_EMPLOYEE_HEADERS],
+            },
+          }),
+        'ensureHeaders:update'
+      )
     }
     headersEnsured = true
   } catch (err) {
@@ -305,7 +433,7 @@ async function ensureHeaders(sheets: any, spreadsheetId: string, sheetTitle: str
 }
 
 /**
- * ขยายจำนวนแถวของแท็บอัตโนมัติหากพื้นที่แถวใกล้เต็ม
+ * ขยายจำนวนแถวของแท็บอัตโนมัติอย่างประหยัดเซลล์ (+200 แถว) พร้อมเช็คเพดาน 10 ล้านเซลล์ของ Google
  */
 async function ensureSheetCapacity(
   sheets: any,
@@ -314,39 +442,104 @@ async function ensureSheetCapacity(
   neededRows: number
 ) {
   try {
-    const meta = await sheets.spreadsheets.get({
-      spreadsheetId,
-      fields: 'sheets.properties(sheetId,title,gridProperties)',
-    })
-    const sheet = (meta.data.sheets || []).find(
-      (s: any) => s.properties?.title === sheetTitle
+    const meta: any = await withGoogleApiRetry(
+      () =>
+        sheets.spreadsheets.get({
+          spreadsheetId,
+          fields: 'sheets.properties(sheetId,title,gridProperties)',
+        }),
+      'ensureSheetCapacity:get'
     )
+    const allSheets: any[] = meta.data.sheets || []
+    const sheet = allSheets.find((s: any) => s.properties?.title === sheetTitle)
     const sheetId = sheet?.properties?.sheetId
-    const currentRows = sheet?.properties?.gridProperties?.rowCount || 0
-    const currentCols = sheet?.properties?.gridProperties?.columnCount || 25
+    const currentRows = Number(sheet?.properties?.gridProperties?.rowCount || 0)
+    const currentCols = Number(sheet?.properties?.gridProperties?.columnCount || 25)
 
-    if (sheetId !== undefined && currentRows < neededRows) {
-      await sheets.spreadsheets.batchUpdate({
-        spreadsheetId,
-        requestBody: {
-          requests: [
-            {
-              updateSheetProperties: {
-                properties: {
-                  sheetId,
-                  gridProperties: {
-                    rowCount: neededRows + 500,
-                    columnCount: Math.max(currentCols, 25),
+    if (sheetId === undefined || currentRows >= neededRows) return
+
+    // คำนวณเซลล์รวมทุกแท็บเพื่อกันไม่ให้เกิน 10,000,000 เซลล์ของ Google Sheets
+    let otherTabsCells = 0
+    for (const s of allSheets) {
+      if (s.properties?.title === sheetTitle) continue
+      const r = Number(s.properties?.gridProperties?.rowCount || 0)
+      const c = Number(s.properties?.gridProperties?.columnCount || 0)
+      otherTabsCells += r * c
+    }
+
+    const finalCols = Math.max(currentCols, 25)
+    const targetRows = neededRows + 200
+    const projectedTotalCells = otherTabsCells + targetRows * finalCols
+
+    if (projectedTotalCells > GOOGLE_SHEETS_MAX_CELLS_LIMIT) {
+      const maxAllowedRowsForTab = Math.floor(
+        (GOOGLE_SHEETS_MAX_CELLS_LIMIT - otherTabsCells) / finalCols
+      )
+      if (neededRows > maxAllowedRowsForTab) {
+        throw new Error(
+          `Google Sheets ใกล้เต็มขีดจำกัด 10,000,000 เซลล์ (ต้องการ ${neededRows} แถว แต่เหลือพื้นที่อีก ${Math.max(0, maxAllowedRowsForTab - currentRows)} แถว)`
+        )
+      }
+      // ขยายเฉพาะเท่าที่จำเป็นจริงโดยไม่เติม buffer เกินเพดาน
+      await withGoogleApiRetry(
+        () =>
+          sheets.spreadsheets.batchUpdate({
+            spreadsheetId,
+            requestBody: {
+              requests: [
+                {
+                  updateSheetProperties: {
+                    properties: {
+                      sheetId,
+                      gridProperties: {
+                        rowCount: neededRows,
+                        columnCount: finalCols,
+                      },
+                    },
+                    fields: 'gridProperties(rowCount,columnCount)',
                   },
                 },
-                fields: 'gridProperties(rowCount,columnCount)',
-              },
+              ],
             },
-          ],
-        },
-      })
+          }),
+        'ensureSheetCapacity:expandExact'
+      )
+      return
     }
+
+    if (projectedTotalCells >= GOOGLE_SHEETS_MAX_CELLS_LIMIT * GOOGLE_SHEETS_CELL_WARNING_RATIO) {
+      console.warn(
+        `[Google Sheets Capacity Warning] Expanding '${sheetTitle}' brings spreadsheet to ${projectedTotalCells.toLocaleString()} / 10,000,000 cells`
+      )
+    }
+
+    await withGoogleApiRetry(
+      () =>
+        sheets.spreadsheets.batchUpdate({
+          spreadsheetId,
+          requestBody: {
+            requests: [
+              {
+                updateSheetProperties: {
+                  properties: {
+                    sheetId,
+                    gridProperties: {
+                      rowCount: targetRows,
+                      columnCount: finalCols,
+                    },
+                  },
+                  fields: 'gridProperties(rowCount,columnCount)',
+                },
+              },
+            ],
+          },
+        }),
+      'ensureSheetCapacity:expand'
+    )
   } catch (err) {
+    if (err instanceof Error && err.message.includes('10,000,000')) {
+      throw err
+    }
     console.warn('Google Sheets ensureSheetCapacity warning:', err)
   }
 }
@@ -360,10 +553,14 @@ export async function getSheetEmployeeIndex(
   sheetTitle: string
 ): Promise<SheetEmployeeIndex> {
   const safeTitle = escapeSheetTitle(sheetTitle)
-  const res = await sheets.spreadsheets.values.batchGet({
-    spreadsheetId,
-    ranges: [`${safeTitle}!A:B`, `${safeTitle}!J:J`],
-  })
+  const res: any = await withGoogleApiRetry(
+    () =>
+      sheets.spreadsheets.values.batchGet({
+        spreadsheetId,
+        ranges: [`${safeTitle}!A:B`, `${safeTitle}!J:J`],
+      }),
+    'getSheetEmployeeIndex'
+  )
 
   const colAB: string[][] = res.data.valueRanges?.[0]?.values || []
   const colJ: string[][] = res.data.valueRanges?.[1]?.values || []
@@ -407,7 +604,7 @@ export async function getSheetEmployeeIndex(
 }
 
 /**
- * Reconcile พนักงานหลายคนพร้อมกันแบบ Batch (ใช้ API รวมเพียง 2-3 ครั้ง ไม่ติด Rate Limit)
+ * Reconcile พนักงานหลายคนพร้อมกันแบบ Batch ภายใต้ Distributed Sync Lock (กันแถวเบิ้ลข้าม Instance 100%)
  * - หากพบแถวเดิม (เช็คจาก po_id หรือ id_card): อัปเดตทับแถวเดิมผ่าน batchUpdate
  * - หากยังไม่พบใน Sheet: ต่อท้ายแถวใหม่แบบชุดผ่าน append (ไม่สร้างแถวซ้ำ)
  */
@@ -417,6 +614,9 @@ export async function reconcileEmployeesToSheet(
     requestedTitle?: string
     skipIfTimestampMatches?: boolean
     existingIndex?: SheetEmployeeIndex
+    /** true เมื่อผู้เรียกถือ Distributed Lock อยู่แล้ว (เช่น /api/cron/sync-sheets) */
+    lockHeld?: boolean
+    maxLockWaitMs?: number
   }
 ): Promise<ReconcileResult> {
   const client = getSheetsClient()
@@ -429,117 +629,144 @@ export async function reconcileEmployeesToSheet(
     return { updated: 0, appended: 0, skipped: 0, sheetIndex: options?.existingIndex || null }
   }
 
-  const { sheets, spreadsheetId } = client
-  const sheetTitle = await resolveSheetTitle(sheets, spreadsheetId, options?.requestedTitle)
-  await ensureHeaders(sheets, spreadsheetId, sheetTitle)
+  const runCore = async (): Promise<ReconcileResult> => {
+    const { sheets, spreadsheetId } = client
+    const sheetTitle = await resolveSheetTitle(sheets, spreadsheetId, options?.requestedTitle)
+    await ensureHeaders(sheets, spreadsheetId, sheetTitle)
 
-  const safeTitle = escapeSheetTitle(sheetTitle)
-  const index =
-    options?.existingIndex || (await getSheetEmployeeIndex(sheets, spreadsheetId, sheetTitle))
+    const safeTitle = escapeSheetTitle(sheetTitle)
+    const index =
+      options?.existingIndex || (await getSheetEmployeeIndex(sheets, spreadsheetId, sheetTitle))
 
-  const updates: { range: string; values: (string | number | null)[][] }[] = []
-  const rowsToAppend: (string | number | null)[][] = []
-  const queuedUpdateRows = new Set<number>()
-  const seenNewPoIds = new Set<string>()
-  const seenNewIdCards = new Set<string>()
-  let skipped = 0
+    const updates: { range: string; values: (string | number | null)[][] }[] = []
+    const rowsToAppend: (string | number | null)[][] = []
+    const queuedUpdateRows = new Set<number>()
+    const seenNewPoIds = new Set<string>()
+    const seenNewIdCards = new Set<string>()
+    let skipped = 0
 
-  for (const emp of employees) {
-    const targetPoId = emp.po_id?.trim() || ''
-    const cleanIdCard = emp.id_card?.replace(/[^0-9]/g, '') || ''
+    for (const emp of employees) {
+      const targetPoId = emp.po_id?.trim() || ''
+      const cleanIdCard = emp.id_card?.replace(/[^0-9]/g, '') || ''
 
-    let targetRowIndex = -1
-    if (targetPoId && index.poIdToRow.has(targetPoId)) {
-      targetRowIndex = index.poIdToRow.get(targetPoId)!
-    } else if (cleanIdCard && index.idCardToRow.has(cleanIdCard)) {
-      targetRowIndex = index.idCardToRow.get(cleanIdCard)!
-    }
+      let targetRowIndex = -1
+      if (targetPoId && index.poIdToRow.has(targetPoId)) {
+        targetRowIndex = index.poIdToRow.get(targetPoId)!
+      } else if (cleanIdCard && index.idCardToRow.has(cleanIdCard)) {
+        targetRowIndex = index.idCardToRow.get(cleanIdCard)!
+      }
 
-    const rowData = employeeToRow(emp)
+      const rowData = employeeToRow(emp)
 
-    if (targetRowIndex > 0) {
-      if (queuedUpdateRows.has(targetRowIndex)) continue
+      if (targetRowIndex > 0) {
+        if (queuedUpdateRows.has(targetRowIndex)) continue
 
-      if (options?.skipIfTimestampMatches) {
-        const meta = index.rowMeta.get(targetRowIndex)
-        const expectedTs = String(rowData[0] ?? '').replace(/^'/, '').trim()
-        if (meta && meta.timestamp === expectedTs && meta.poId === targetPoId) {
-          skipped++
+        if (options?.skipIfTimestampMatches) {
+          const meta = index.rowMeta.get(targetRowIndex)
+          const expectedTs = String(rowData[0] ?? '').replace(/^'/, '').trim()
+          if (meta && meta.timestamp === expectedTs && meta.poId === targetPoId) {
+            skipped++
+            continue
+          }
+        }
+
+        queuedUpdateRows.add(targetRowIndex)
+        updates.push({
+          range: `${safeTitle}!A${targetRowIndex}:Y${targetRowIndex}`,
+          values: [rowData],
+        })
+      } else {
+        // กันการ append แถวซ้ำภายในรอบเดียวกัน
+        if (
+          (cleanIdCard && seenNewIdCards.has(cleanIdCard)) ||
+          (targetPoId && seenNewPoIds.has(targetPoId))
+        ) {
           continue
         }
+        if (cleanIdCard) seenNewIdCards.add(cleanIdCard)
+        if (targetPoId) seenNewPoIds.add(targetPoId)
+        rowsToAppend.push(rowData)
       }
-
-      queuedUpdateRows.add(targetRowIndex)
-      updates.push({
-        range: `${safeTitle}!A${targetRowIndex}:Y${targetRowIndex}`,
-        values: [rowData],
-      })
-    } else {
-      // กันการ append แถวซ้ำภายในรอบเดียวกัน
-      if (
-        (cleanIdCard && seenNewIdCards.has(cleanIdCard)) ||
-        (targetPoId && seenNewPoIds.has(targetPoId))
-      ) {
-        continue
-      }
-      if (cleanIdCard) seenNewIdCards.add(cleanIdCard)
-      if (targetPoId) seenNewPoIds.add(targetPoId)
-      rowsToAppend.push(rowData)
     }
-  }
 
-  // 1. Batch Update แถวเดิมที่มีอยู่แล้ว
-  const CHUNK_SIZE = 500
-  for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
-    const chunk = updates.slice(i, i + CHUNK_SIZE)
-    await sheets.spreadsheets.values.batchUpdate({
-      spreadsheetId,
-      requestBody: {
-        valueInputOption: 'USER_ENTERED',
-        data: chunk,
-      },
-    })
-  }
+    // 1. Batch Update แถวเดิมที่มีอยู่แล้ว
+    const CHUNK_SIZE = 500
+    for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+      const chunk = updates.slice(i, i + CHUNK_SIZE)
+      await withGoogleApiRetry(
+        () =>
+          sheets.spreadsheets.values.batchUpdate({
+            spreadsheetId,
+            requestBody: {
+              valueInputOption: 'USER_ENTERED',
+              data: chunk,
+            },
+          }),
+        'reconcile:batchUpdate'
+      )
+    }
 
-  // 2. Batch Append แถวใหม่ที่ยังไม่มีใน Sheet
-  if (rowsToAppend.length > 0) {
-    await ensureSheetCapacity(
-      sheets,
-      spreadsheetId,
-      sheetTitle,
-      index.lastRowNumber + rowsToAppend.length
-    )
-
-    for (let i = 0; i < rowsToAppend.length; i += CHUNK_SIZE) {
-      const chunk = rowsToAppend.slice(i, i + CHUNK_SIZE)
-      await sheets.spreadsheets.values.append({
+    // 2. Batch Append แถวใหม่ที่ยังไม่มีใน Sheet
+    if (rowsToAppend.length > 0) {
+      await ensureSheetCapacity(
+        sheets,
         spreadsheetId,
-        range: `${safeTitle}!A2:Y`,
-        valueInputOption: 'USER_ENTERED',
-        insertDataOption: 'INSERT_ROWS',
-        requestBody: {
-          values: chunk,
-        },
-      })
+        sheetTitle,
+        index.lastRowNumber + rowsToAppend.length
+      )
+
+      for (let i = 0; i < rowsToAppend.length; i += CHUNK_SIZE) {
+        const chunk = rowsToAppend.slice(i, i + CHUNK_SIZE)
+        await withGoogleApiRetry(
+          () =>
+            sheets.spreadsheets.values.append({
+              spreadsheetId,
+              range: `${safeTitle}!A2:Y`,
+              valueInputOption: 'USER_ENTERED',
+              insertDataOption: 'INSERT_ROWS',
+              requestBody: {
+                values: chunk,
+              },
+            }),
+          'reconcile:append'
+        )
+      }
+    }
+
+    return {
+      updated: updates.length,
+      appended: rowsToAppend.length,
+      skipped,
+      sheetIndex: index,
     }
   }
 
-  return {
-    updated: updates.length,
-    appended: rowsToAppend.length,
-    skipped,
-    sheetIndex: index,
+  if (options?.lockHeld) {
+    return runCore()
   }
+
+  const locked = await withGoogleSheetsSyncLock(runCore, {
+    lockKey: GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY,
+    ttlSeconds: 45,
+    maxWaitMs: options?.maxLockWaitMs ?? 20_000,
+    onBusy: 'skip',
+  })
+
+  if (!locked.executed) {
+    return { updated: 0, appended: 0, skipped: employees.length, busy: true, sheetIndex: null }
+  }
+
+  return locked.result
 }
 
 /**
- * 1. เพิ่มพนักงานใหม่ 1 คนลง Google Sheet (ตรวจกันซ้ำก่อนเพิ่ม เพื่อรองรับกรณี Webhook/Cron ทำงานร่วมกัน)
+ * 1. เพิ่มพนักงานใหม่ 1 คนลง Google Sheet (ภายใต้ Distributed Lock + ข้ามถ้า Webhook เขียนไปแล้ว)
  */
 export async function appendEmployeeToSheet(emp: Employee, requestedTitle?: string) {
   try {
     await reconcileEmployeesToSheet([emp], {
       requestedTitle,
-      skipIfTimestampMatches: false,
+      skipIfTimestampMatches: true,
     })
   } catch (err: any) {
     console.error('Google Sheets appendEmployeeToSheet error:', err?.message || err)
@@ -547,7 +774,7 @@ export async function appendEmployeeToSheet(emp: Employee, requestedTitle?: stri
 }
 
 /**
- * 2. อัปเดตข้อมูลพนักงานใน Google Sheet (Update Specific Row หรือ Append หากยังไม่พบ)
+ * 2. อัปเดตข้อมูลพนักงานใน Google Sheet (ภายใต้ Distributed Lock)
  */
 export async function updateEmployeeInSheet(emp: Employee, requestedTitle?: string) {
   try {
@@ -561,7 +788,35 @@ export async function updateEmployeeInSheet(emp: Employee, requestedTitle?: stri
 }
 
 /**
- * 3. Sync พนักงานเป็นชุด (Batch Reconcile — ป้องกันแถวซ้ำอัตโนมัติ)
+ * 3. สั่งซิงค์พนักงาน 1 คนแบบ Non-Blocking ด้วย Next.js after()
+ * - ส่ง HTTP Response ให้ผู้ใช้งานทันทีใน 0ms (ไม่หน่วง 4 วินาทีเหมือน Promise.race เดิม)
+ * - Vercel Serverless จะรอจนการซิงค์ภายใต้ Distributed Lock เสร็จสมบูรณ์ ไม่โดนตัดกลางทาง
+ */
+export function scheduleEmployeeSheetSync(
+  emp: Employee,
+  mode: 'create' | 'update' = 'update'
+): void {
+  const run = async () => {
+    try {
+      await reconcileEmployeesToSheet([emp], {
+        skipIfTimestampMatches: mode === 'create',
+        maxLockWaitMs: 15_000,
+      })
+    } catch (err: any) {
+      console.warn(`Google Sheets background sync warning (${mode}):`, err?.message || err)
+    }
+  }
+
+  try {
+    after(run)
+  } catch {
+    // Fallback นอก Next.js Request Context
+    void run()
+  }
+}
+
+/**
+ * 4. Sync พนักงานเป็นชุด (Batch Reconcile — ภายใต้ Distributed Lock ป้องกันแถวซ้ำอัตโนมัติ)
  */
 export async function syncBatchEmployeesToSheet(
   employees: Employee[],
@@ -576,6 +831,7 @@ export async function syncBatchEmployeesToSheet(
       count: result.updated + result.appended,
       updated: result.updated,
       appended: result.appended,
+      busy: result.busy,
     }
   } catch (err: any) {
     console.error('Google Sheets syncBatchEmployeesToSheet error:', err)

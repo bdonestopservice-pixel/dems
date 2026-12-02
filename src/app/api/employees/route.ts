@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { verifySession } from '@/lib/auth/session'
 import { validateThaiCitizenId, parseDobInput } from '@/lib/utils'
-import { appendEmployeeToSheet } from '@/lib/google-sheets'
+import { scheduleEmployeeSheetSync } from '@/lib/google-sheets'
 import { recordAuditLog } from '@/lib/audit-log'
 
 export const dynamic = 'force-dynamic'
@@ -464,15 +464,8 @@ export async function POST(request: NextRequest) {
       bank_code: newEmp?.banks?.code || undefined,
     }
 
-    // Sync to Google Sheets with timeout protection (ensures Vercel completes before freezing)
-    try {
-      await Promise.race([
-        appendEmployeeToSheet(formattedEmployee),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Sheet sync timeout')), 4000)),
-      ])
-    } catch (sheetErr) {
-      console.warn('Google Sheets sync warning (create):', sheetErr)
-    }
+    // Non-blocking Google Sheets sync via Next.js after() under Distributed Lock (0ms user wait, no duplicate rows)
+    scheduleEmployeeSheetSync(formattedEmployee, 'create')
 
     recordAuditLog({
       request,

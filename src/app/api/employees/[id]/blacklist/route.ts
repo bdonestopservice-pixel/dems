@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { verifySession } from '@/lib/auth/session'
-import { updateEmployeeInSheet } from '@/lib/google-sheets'
+import { scheduleEmployeeSheetSync } from '@/lib/google-sheets'
 import { recordAuditLog } from '@/lib/audit-log'
 
 // POST /api/employees/[id]/blacklist
@@ -145,15 +145,8 @@ export async function POST(
       bank_code: updated.banks?.code || undefined,
     }
 
-    // Sync to Google Sheets with timeout protection (ensures Vercel completes before freezing)
-    try {
-      await Promise.race([
-        updateEmployeeInSheet(formatted),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Sheet sync timeout')), 4000)),
-      ])
-    } catch (sheetErr) {
-      console.warn('Google Sheets sync warning (blacklist):', sheetErr)
-    }
+    // Sync to Google Sheets แบบ Non-Blocking ผ่าน after() ภายใต้ Distributed Lock
+    scheduleEmployeeSheetSync(formatted, 'update')
 
     const empDisplay = `${formatted.po_id || '-'} ${formatted.prefix || ''}${formatted.first_name} ${formatted.last_name}`.trim()
     recordAuditLog({

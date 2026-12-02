@@ -145,7 +145,21 @@ export async function POST(request: NextRequest) {
 
     const result = await reconcileEmployeesToSheet(employeesToSync, {
       skipIfTimestampMatches: !body?.record?.id,
+      maxLockWaitMs: 20_000,
     })
+
+    if (result.busy) {
+      return NextResponse.json(
+        {
+          success: true,
+          deferredToCron: true,
+          checked: employeesToSync.length,
+          message: 'Another Google Sheets sync is currently running; remaining updates will sync shortly.',
+          timestamp: new Date().toISOString(),
+        },
+        { status: 202 }
+      )
+    }
 
     return NextResponse.json({
       success: true,

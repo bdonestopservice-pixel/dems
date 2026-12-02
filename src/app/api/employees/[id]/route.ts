@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { verifySession } from '@/lib/auth/session'
 import { parseDobInput, validateThaiCitizenId } from '@/lib/utils'
-import { updateEmployeeInSheet } from '@/lib/google-sheets'
+import { scheduleEmployeeSheetSync } from '@/lib/google-sheets'
 import { recordAuditLog, buildFieldChanges } from '@/lib/audit-log'
 
 export const dynamic = 'force-dynamic'
@@ -274,15 +274,8 @@ export async function PUT(
       bank_code: updated.banks?.code || undefined,
     }
 
-    // Sync to Google Sheets with timeout protection (ensures Vercel completes before freezing)
-    try {
-      await Promise.race([
-        updateEmployeeInSheet(formatted),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Sheet sync timeout')), 4000)),
-      ])
-    } catch (sheetErr) {
-      console.warn('Google Sheets sync warning (update):', sheetErr)
-    }
+    // Sync to Google Sheets แบบ Non-Blocking ผ่าน after() ภายใต้ Distributed Lock
+    scheduleEmployeeSheetSync(formatted, 'update')
 
     const prevBankName = (prevEmp as any)?.banks?.name || null
     const prevCleanNote = prevEmp?.note ? prevEmp.note.replace(/__BLACKLIST__:.*?__/g, '').trim() : null

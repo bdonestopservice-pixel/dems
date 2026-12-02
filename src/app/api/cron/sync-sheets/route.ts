@@ -5,9 +5,14 @@ import {
   getSheetsClient,
   resolveSheetTitle,
   getSheetEmployeeIndex,
+  getSpreadsheetHealth,
   reconcileEmployeesToSheet,
   type SheetEmployeeIndex,
 } from '@/lib/google-sheets'
+import {
+  withGoogleSheetsSyncLock,
+  GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY,
+} from '@/lib/google-sheets-lock'
 import type { Employee } from '@/types'
 
 export const dynamic = 'force-dynamic'
@@ -137,14 +142,7 @@ async function findMissingEmployeeIds(
  * GET & POST /api/cron/sync-sheets
  *
  * ทำหน้าที่ Reconcile ข้อมูลพนักงานระหว่าง Supabase Database และ Google Sheets แบบ Batch
- * ทำงานอัตโนมัติทุก 5 นาที (Vercel Cron) เพื่อรองรับทั้งการเพิ่มผ่านหน้าเว็บและการยิง API เข้า Supabase โดยตรง
- *
- * Query Params:
- * - action:
- *   - 'reconcile' (ค่าเริ่มต้น): ซิงค์พนักงานที่เพิ่ม/แก้ไขในช่วง hours ล่าสุด + เช็ค missing diff อัตโนมัติทุกชั่วโมงหรือเมื่อยอดไม่ตรง
- *   - 'diff': บังคับตรวจเทียบทั้งตารางเพื่อดึงเฉพาะคนที่ตกหล่นไปเพิ่มใน Google Sheets ทันที
- *   - 'full' / 'init': ซิงค์ Reconcile พนักงานทั้งหมด (อัปเดตแถวเดิม + เพิ่มแถวใหม่โดยไม่ซ้ำ)
- * - hours: จำนวนชั่วโมงย้อนหลังสำหรับ reconcile (ค่าเริ่มต้น 2 ชม.)
+ * ทำงานภายใต้ Distributed Sync Lock เพื่อป้องกันการเขียนชนกับ Webhook / หน้าเว็บจนเกิดแถวซ้ำ
  */
 export async function GET(request: NextRequest) {
   return handleSync(request)
@@ -198,7 +196,7 @@ async function handleSync(request: NextRequest) {
 
     const supabase = createServerSupabaseClient()
 
-    // โหมด Full / Init: ดึงทั้งหมดแบบแบ่งหน้าแล้ว Reconcile แบบ Batch (ไม่สร้างแถวซ้ำ)
+    // โหมด Full / Init: ดึงทั้งหมดแบบแบ่งหน้าแล้ว Reconcile แบบ Batch ภายใต้ Distributed Lock
     if (action === 'init' || action === 'full') {
       const PAGE_SIZE = 1000
       const allEmployees: Employee[] = []
@@ -232,11 +230,12 @@ async function handleSync(request: NextRequest) {
         updated: result.updated,
         appended: result.appended,
         skipped: result.skipped,
+        busy: result.busy || false,
         timestamp: new Date().toISOString(),
       })
     }
 
-    // 1. ดึงจำนวนพนักงานรวมใน Supabase + พนักงานที่มีการสร้าง/แก้ไขล่าสุด
+    // 1. ดึงจำนวนพนักงานรวมใน Supabase + พนักงานที่มีการสร้าง/แก้ไขล่าสุด (ยังไม่ถือ Lock เพื่อความเร็ว)
     const cutoffIso = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString()
     const [{ count: dbTotalCount }, recentEmployees] = await Promise.all([
       supabase.from('employees').select('id', { count: 'exact', head: true }),
@@ -260,7 +259,6 @@ async function handleSync(request: NextRequest) {
       })
     }
 
-    // โหลดดัชนีจาก Google Sheets เพียง 1 ครั้ง
     const client = getSheetsClient()
     if (!client) {
       return NextResponse.json(
@@ -268,66 +266,102 @@ async function handleSync(request: NextRequest) {
         { status: 500 }
       )
     }
-    const sheetTitle = await resolveSheetTitle(client.sheets, client.spreadsheetId)
-    const sheetIndex = await getSheetEmployeeIndex(
-      client.sheets,
-      client.spreadsheetId,
-      sheetTitle
+
+    // 2. ถือ Distributed Sync Lock ตลอดขั้นตอน อ่าน Sheet -> อัปเดต -> เพิ่มแถวตกหล่น (ป้องกันชนกับ Webhook/หน้าเว็บ)
+    const lockOutcome = await withGoogleSheetsSyncLock(
+      async () => {
+        const sheetTitle = await resolveSheetTitle(client.sheets, client.spreadsheetId)
+        const [sheetIndex, sheetHealth] = await Promise.all([
+          getSheetEmployeeIndex(client.sheets, client.spreadsheetId, sheetTitle),
+          shouldCheckMissingDiff
+            ? getSpreadsheetHealth(client.sheets, client.spreadsheetId, sheetTitle)
+            : Promise.resolve(null),
+        ])
+
+        let totalUpdated = 0
+        let totalAppended = 0
+        let totalSkipped = 0
+
+        if (recentEmployees.length > 0) {
+          const recRes = await reconcileEmployeesToSheet(recentEmployees, {
+            requestedTitle: sheetTitle,
+            skipIfTimestampMatches: true,
+            existingIndex: sheetIndex,
+            lockHeld: true,
+          })
+          totalUpdated += recRes.updated
+          totalAppended += recRes.appended
+          totalSkipped += recRes.skipped
+        }
+
+        // ตรวจหาพนักงานตกหล่น (กรณี Sheet มีจำนวนน้อยกว่า DB)
+        let missingSynced = 0
+        const estimatedSheetCount = sheetIndex.uniqueIdCount + totalAppended
+        const needsDiffHealing =
+          forceDiff ||
+          (typeof dbTotalCount === 'number' && estimatedSheetCount < dbTotalCount)
+
+        if (needsDiffHealing) {
+          const freshIndex =
+            totalAppended > 0
+              ? await getSheetEmployeeIndex(client.sheets, client.spreadsheetId, sheetTitle)
+              : sheetIndex
+          const missingIds = await findMissingEmployeeIds(supabase, freshIndex)
+
+          if (missingIds.length > 0) {
+            const missingEmployees = await fetchEmployeesByIds(supabase, missingIds)
+            const diffRes = await reconcileEmployeesToSheet(missingEmployees, {
+              requestedTitle: sheetTitle,
+              skipIfTimestampMatches: false,
+              existingIndex: freshIndex,
+              lockHeld: true,
+            })
+            missingSynced = diffRes.appended
+            totalAppended += diffRes.appended
+            totalUpdated += diffRes.updated
+          }
+        }
+
+        return {
+          totalUpdated,
+          totalAppended,
+          totalSkipped,
+          missingSynced,
+          sheetUniqueIdsBefore: sheetIndex.uniqueIdCount,
+          sheetHealth,
+        }
+      },
+      {
+        lockKey: GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY,
+        ttlSeconds: 55,
+        maxWaitMs: 12_000,
+        onBusy: 'skip',
+      }
     )
 
-    let totalUpdated = 0
-    let totalAppended = 0
-    let totalSkipped = 0
-
-    // 2. Reconcile พนักงานที่เพิ่งเพิ่ม/แก้ไข (Batch 2-3 API calls)
-    if (recentEmployees.length > 0) {
-      const recRes = await reconcileEmployeesToSheet(recentEmployees, {
-        requestedTitle: sheetTitle,
-        skipIfTimestampMatches: true,
-        existingIndex: sheetIndex,
+    if (!lockOutcome.executed) {
+      return NextResponse.json({
+        success: true,
+        action,
+        skippedDueToLock: true,
+        message: 'Another Google Sheets sync is currently in progress.',
+        timestamp: new Date().toISOString(),
       })
-      totalUpdated += recRes.updated
-      totalAppended += recRes.appended
-      totalSkipped += recRes.skipped
     }
 
-    // 3. ตรวจหาพนักงานตกหล่น (กรณี Sheet มีจำนวนน้อยกว่า DB เช่น ยิง API เข้า Supabase ตรงๆ ด้วย timestamp เก่า)
-    let missingSynced = 0
-    const estimatedSheetCount = sheetIndex.uniqueIdCount + totalAppended
-    const needsDiffHealing =
-      forceDiff ||
-      (typeof dbTotalCount === 'number' && estimatedSheetCount < dbTotalCount)
-
-    if (needsDiffHealing) {
-      const freshIndex =
-        totalAppended > 0
-          ? await getSheetEmployeeIndex(client.sheets, client.spreadsheetId, sheetTitle)
-          : sheetIndex
-      const missingIds = await findMissingEmployeeIds(supabase, freshIndex)
-
-      if (missingIds.length > 0) {
-        const missingEmployees = await fetchEmployeesByIds(supabase, missingIds)
-        const diffRes = await reconcileEmployeesToSheet(missingEmployees, {
-          requestedTitle: sheetTitle,
-          skipIfTimestampMatches: false,
-          existingIndex: freshIndex,
-        })
-        missingSynced = diffRes.appended
-        totalAppended += diffRes.appended
-        totalUpdated += diffRes.updated
-      }
-    }
-
+    const r = lockOutcome.result
     return NextResponse.json({
       success: true,
       action,
+      lockMode: lockOutcome.lockMode,
       recentChecked: recentEmployees.length,
-      updated: totalUpdated,
-      appended: totalAppended,
-      skipped: totalSkipped,
-      missingSynced,
+      updated: r.totalUpdated,
+      appended: r.totalAppended,
+      skipped: r.totalSkipped,
+      missingSynced: r.missingSynced,
       dbTotalCount: dbTotalCount ?? null,
-      sheetUniqueIdsBefore: sheetIndex.uniqueIdCount,
+      sheetUniqueIdsBefore: r.sheetUniqueIdsBefore,
+      sheetHealth: r.sheetHealth,
       timestamp: new Date().toISOString(),
     })
   } catch (err: any) {
