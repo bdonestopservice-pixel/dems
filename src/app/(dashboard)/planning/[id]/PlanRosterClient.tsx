@@ -190,10 +190,15 @@ export function PlanRosterClient({ session, planId }: PlanRosterClientProps) {
     setSuccessMsg(null)
 
     try {
+      const orderedEmployeeIds = roster
+        .filter((r) => selectedIds.has(r.employee_id))
+        .map((r) => r.employee_id)
       const res = await fetch(`/api/plans/${planId}/send-namelist`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ employee_ids: Array.from(selectedIds) }),
+        body: JSON.stringify({
+          employee_ids: orderedEmployeeIds.length > 0 ? orderedEmployeeIds : Array.from(selectedIds),
+        }),
       })
 
       const data = await res.json()

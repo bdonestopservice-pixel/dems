@@ -49,6 +49,26 @@ export function compareWorkdayShift(
   return getWorkdayShiftSortOrder(aEnd) - getWorkdayShiftSortOrder(bEnd)
 }
 
+/**
+ * เปรียบเทียบลำดับพนักงานตามลำดับที่แอดมินคีย์จริงตามใบลงเวลา (Keying Order)
+ * 1) sort_order (ตัวเลขรันอัตโนมัติจาก DB ที่รักษาลำดับแม้เพิ่มหลายคนพร้อมกัน)
+ * 2) created_at (fallback กรณีข้อมูลเก่าหรือยังไม่มี sort_order)
+ * 3) id (tie-breaker คงที่)
+ */
+export function compareKeyingOrder(
+  a: { sort_order?: number | null; created_at?: string | null; id?: string | null },
+  b: { sort_order?: number | null; created_at?: string | null; id?: string | null }
+): number {
+  const aOrder = typeof a.sort_order === 'number' && !isNaN(a.sort_order) ? a.sort_order : null
+  const bOrder = typeof b.sort_order === 'number' && !isNaN(b.sort_order) ? b.sort_order : null
+  if (aOrder !== null && bOrder !== null && aOrder !== bOrder) {
+    return aOrder - bOrder
+  }
+  const timeCmp = (a.created_at || '').localeCompare(b.created_at || '')
+  if (timeCmp !== 0) return timeCmp
+  return (a.id || '').localeCompare(b.id || '')
+}
+
 export function formatShiftRange(start?: string | null, end?: string | null): string {
   if (!start || !end) return '—'
   return `${hhmm(start)}–${hhmm(end)}`
@@ -70,6 +90,7 @@ export function mapNamelistRow(row: any): NamelistEntry {
     work_status: row.work_status,
     oa_status: row.oa_status || '-',
     note: row.note,
+    sort_order: typeof row.sort_order === 'number' ? row.sort_order : row.sort_order != null ? Number(row.sort_order) : null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     po_id: row.employees?.po_id,

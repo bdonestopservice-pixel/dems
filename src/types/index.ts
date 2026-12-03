@@ -156,6 +156,7 @@ export interface NamelistEntry {
   work_status?: string | null
   oa_status: string
   note?: string | null
+  sort_order?: number | null
   created_at: string
   updated_at: string
   // joined

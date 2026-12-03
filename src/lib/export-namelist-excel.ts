@@ -1,5 +1,5 @@
 import type { NamelistEntry } from '@/types'
-import { employeeFullName, hhmm, compareWorkdayShift } from '@/lib/namelist'
+import { employeeFullName, hhmm, compareWorkdayShift, compareKeyingOrder } from '@/lib/namelist'
 
 export interface ExportNamelistExcelOptions {
   date: string
@@ -120,13 +120,13 @@ export async function exportNamelistToExcel(
   // หัวตาราง 4 คอลัมน์ตาม Worksheet: ExportNamelistลูกค้า (ตรงกับโมดูลรายงาน)
   const headers = ['วันที่', 'ค้นหา', 'เข้างาน', 'Shift Name']
 
-  // เรียงแถวข้อมูลพนักงานตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน) แล้วตามแผนก และรหัสพนักงาน
+  // เรียงแถวข้อมูลพนักงานตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน) แล้วตามแผนก และลำดับที่แอดมินคีย์ตามใบลงเวลา
   const sortedEntries = [...entries].sort((a, b) => {
     const shiftCmp = compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end)
     if (shiftCmp !== 0) return shiftCmp
     const deptCmp = (a.department_name || '').localeCompare(b.department_name || '', 'th')
     if (deptCmp !== 0) return deptCmp
-    return (a.po_id || '').localeCompare(b.po_id || '')
+    return compareKeyingOrder(a, b)
   })
 
   // แถวข้อมูลพนักงาน

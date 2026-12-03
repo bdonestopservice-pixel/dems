@@ -3,6 +3,7 @@ import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { verifySession } from '@/lib/auth/session'
 import { hasWarehouseAccess } from '@/lib/auth/warehouse-auth'
 import { recordAuditLog, buildFieldChanges } from '@/lib/audit-log'
+import { compareKeyingOrder } from '@/lib/namelist'
 
 // GET /api/plans/[id]
 export async function GET(
@@ -24,10 +25,7 @@ export async function GET(
       shifts:shift_id (id, start_time, end_time, type),
       departments:department_id (id, name),
       plan_employees (
-        id,
-        employee_id,
-        sent_to_namelist,
-        created_at,
+        *,
         employees:employee_id (
           id,
           po_id,
@@ -65,6 +63,7 @@ export async function GET(
     plan_id: plan.id,
     employee_id: pe.employee_id,
     sent_to_namelist: Boolean(pe.sent_to_namelist),
+    sort_order: typeof pe.sort_order === 'number' ? pe.sort_order : pe.sort_order != null ? Number(pe.sort_order) : null,
     created_at: pe.created_at,
     po_id: pe.employees?.po_id || '—',
     ops_id: pe.employees?.ops_id || '—',
@@ -80,6 +79,9 @@ export async function GET(
       Boolean(pe.employees?.note && pe.employees.note.includes('__BLACKLIST__:')),
     blacklist_reason: pe.employees?.blacklist_reason || null,
   }))
+
+  // เรียงรายชื่อในแพลนตามลำดับที่แอดมินคีย์ตามใบลงเวลา
+  roster.sort((a: any, b: any) => compareKeyingOrder(a, b))
 
   const formattedPlan = {
     id: plan.id,

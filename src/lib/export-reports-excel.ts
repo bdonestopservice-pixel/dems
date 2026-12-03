@@ -1,5 +1,5 @@
 import type { Employee, NamelistEntry } from '@/types'
-import { employeeFullName, formatShiftRange, hhmm, compareWorkdayShift } from '@/lib/namelist'
+import { employeeFullName, formatShiftRange, hhmm, compareWorkdayShift, compareKeyingOrder } from '@/lib/namelist'
 import { formatCustomerNamelistDate } from '@/lib/export-namelist-excel'
 
 function sortEntriesByWorkdayShift(entries: NamelistEntry[]): NamelistEntry[] {
@@ -8,7 +8,7 @@ function sortEntriesByWorkdayShift(entries: NamelistEntry[]): NamelistEntry[] {
     if (shiftCmp !== 0) return shiftCmp
     const deptCmp = (a.department_name || '').localeCompare(b.department_name || '', 'th')
     if (deptCmp !== 0) return deptCmp
-    return (a.po_id || '').localeCompare(b.po_id || '')
+    return compareKeyingOrder(a, b)
   })
 }
 

@@ -9,6 +9,7 @@ import {
   mapNamelistRow,
   chunk,
   compareWorkdayShift,
+  compareKeyingOrder,
 } from '@/lib/namelist'
 
 export const dynamic = 'force-dynamic'
@@ -102,13 +103,13 @@ export async function GET(request: NextRequest) {
     entries = entries.filter((e) => !!e.warehouse && permitted.includes(e.warehouse))
   }
 
-  // เรียงตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน) แล้วตามแผนก และรหัสพนักงาน
+  // เรียงตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน) แล้วตามแผนก และลำดับที่แอดมินคีย์ตามใบลงเวลา
   entries.sort((a, b) => {
     const shiftCmp = compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end)
     if (shiftCmp !== 0) return shiftCmp
-    const deptCmp = (a.department_name || '').localeCompare(b.department_name || '')
+    const deptCmp = (a.department_name || '').localeCompare(b.department_name || '', 'th')
     if (deptCmp !== 0) return deptCmp
-    return (a.po_id || '').localeCompare(b.po_id || '')
+    return compareKeyingOrder(a, b)
   })
 
   const summary = {

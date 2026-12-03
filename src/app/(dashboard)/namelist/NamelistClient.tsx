@@ -16,7 +16,13 @@ import {
   Download,
 } from 'lucide-react'
 import { Topbar } from '@/components/layout/Topbar'
-import { employeeFullName, formatShiftRange, hhmm, compareWorkdayShift } from '@/lib/namelist'
+import {
+  employeeFullName,
+  formatShiftRange,
+  hhmm,
+  compareWorkdayShift,
+  compareKeyingOrder,
+} from '@/lib/namelist'
 import { broadcastRealtime } from '@/lib/realtime'
 import { useRealtimeListener, useRealtimeSession } from '@/components/providers/RealtimeProvider'
 import { useWarehouses } from '@/components/providers/WarehouseProvider'
@@ -299,14 +305,14 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
       })
     }
 
-    // เรียงลำดับตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน) แล้วตามแผนก และตาม po_id เพื่อให้ตรงตามใบลงเวลา
+    // เรียงลำดับตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน) แล้วตามแผนก และตามลำดับที่แอดมินคีย์ตามใบลงเวลา
     return [...list].sort((a, b) => {
       const shiftCmp = compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end)
       if (shiftCmp !== 0) return shiftCmp
       const deptA = a.department_name || ''
       const deptB = b.department_name || ''
-      if (deptA !== deptB) return deptA.localeCompare(deptB)
-      return (a.po_id || '').localeCompare(b.po_id || '')
+      if (deptA !== deptB) return deptA.localeCompare(deptB, 'th')
+      return compareKeyingOrder(a, b)
     })
   }, [shiftFilteredEntries, selectedDept, search])
 

@@ -10,7 +10,7 @@ import {
   Check,
 } from 'lucide-react'
 import { Topbar } from '@/components/layout/Topbar'
-import { employeeFullName, formatShiftRange, compareWorkdayShift } from '@/lib/namelist'
+import { employeeFullName, formatShiftRange, compareWorkdayShift, compareKeyingOrder } from '@/lib/namelist'
 import { cn, todayLocal } from '@/lib/utils'
 import { DateInput } from '@/components/ui/DateInput'
 import { WarehouseSelect } from '@/components/ui/WarehouseSelect'
@@ -242,9 +242,9 @@ export function ReportsClient({
       }
     }
 
-    // เรียงพนักงานในแต่ละใบตามรหัสพนักงาน
+    // เรียงพนักงานในแต่ละใบตามลำดับที่แอดมินคีย์ตามใบลงเวลาจริง
     for (const sheet of map.values()) {
-      sheet.entries.sort((a, b) => (a.po_id || '').localeCompare(b.po_id || ''))
+      sheet.entries.sort((a, b) => compareKeyingOrder(a, b))
     }
 
     return Array.from(map.values()).sort((a, b) => {
