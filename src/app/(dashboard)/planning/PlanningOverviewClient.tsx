@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { Plus, Search, Pencil, Users, Calendar, AlertCircle, CheckCircle2, Trash2, Loader2, RotateCcw, X } from 'lucide-react'
 import { Topbar } from '@/components/layout/Topbar'
 import { formatThaiDate, todayLocal } from '@/lib/utils'
+import { compareWorkdayShift } from '@/lib/namelist'
 import { EditPlanModal } from '@/components/planning/EditPlanModal'
 import { DeletePlanModal } from '@/components/planning/DeletePlanModal'
 import { DateInput } from '@/components/ui/DateInput'
@@ -21,52 +22,19 @@ interface PlanningOverviewClientProps {
   initialWarehouse?: string
 }
 
-function getShiftProximityScore(
-  startTime?: string | null,
-  currentMinutes: number = 0,
-  isToday: boolean = false
-): number {
-  if (!startTime) return 99999
-  const parts = startTime.trim().split(':')
-  const h = parseInt(parts[0], 10)
-  const m = parseInt(parts[1] || '0', 10)
-  if (isNaN(h)) return 99999
-  const shiftMinutes = h * 60 + m
-
-  if (isToday) {
-    // ถ้าเป็นวันนี้: กะที่กำลังจะมาถึง หรือเพิ่งเริ่มไปไม่เกิน 60 นาที (ongoing) จะมีคะแนนน้อย (ขึ้นก่อน)
-    const diff = shiftMinutes - currentMinutes
-    if (diff >= -60) {
-      return diff >= 0 ? diff : Math.abs(diff) + 0.1
-    } else {
-      // กะที่จบไปนานแล้ว (เช่น กะเช้าเมื่อเทียบกับเวลาเย็น) ให้อยู่ท้าย
-      return 2000 + Math.abs(diff)
-    }
-  }
-
-  // ถ้าเป็นวันอื่น (อนาคต หรือ อดีต): เรียงตามลำดับเวลาเริ่มจากเช้าไปดึก (06:00 -> 23:00)
-  return shiftMinutes
-}
-
-function sortPlansByNearestTime(list: Plan[], targetDate?: string): Plan[] {
-  const today = todayLocal()
-  const now = new Date()
-  const currentMinutes = now.getHours() * 60 + now.getMinutes()
-
+function sortPlansByWorkdayShift(list: Plan[]): Plan[] {
   return [...list].sort((a, b) => {
     // 1. ถ้าดูหลายวัน เรียงตามวันที่ล่าสุดก่อน (DESC)
     if (a.date !== b.date) {
       return (b.date || '').localeCompare(a.date || '')
     }
-    // 2. ในวันเดียวกัน เรียงตามเวลาที่ใกล้ที่สุดในตอนนั้นขึ้นมาก่อน
-    const planIsToday = a.date === today
-    const scoreA = getShiftProximityScore(a.shift_start, currentMinutes, planIsToday)
-    const scoreB = getShiftProximityScore(b.shift_start, currentMinutes, planIsToday)
-    if (scoreA !== scoreB) {
-      return scoreA - scoreB
+    // 2. ในวันเดียวกัน เรียงตามรอบวันทำงานแบบเดียวกับ Namelist และหน้ารายงาน (06:00 → 05:59 ของอีกวัน)
+    const shiftCmp = compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end)
+    if (shiftCmp !== 0) {
+      return shiftCmp
     }
-    // 3. หากเวลาเริ่มเท่ากัน เรียงตามชื่อแผนก
-    return (a.department_name || '').localeCompare(b.department_name || '')
+    // 3. หากกะเวลาเดียวกัน เรียงตามชื่อแผนก
+    return (a.department_name || '').localeCompare(b.department_name || '', 'th')
   })
 }
 
@@ -87,15 +55,10 @@ export function PlanningOverviewClient({
   const [selectedDate, setSelectedDate] = useState<string>(initialDate || todayLocal())
   const [searchTerm, setSearchTerm] = useState<string>('')
   const [debouncedSearch, setDebouncedSearch] = useState<string>('')
-  const [availableShifts, setAvailableShifts] = useState<{ id: string; label: string; shift_start?: string }[]>([])
+  const [availableShifts, setAvailableShifts] = useState<{ id: string; label: string; shift_start?: string; shift_end?: string }[]>([])
 
-  // ตัวเลือกกะสำหรับ Filter: มีเฉพาะ "ทุกกะ" + กะที่มีอยู่จริงของวันนั้นๆ โดยเรียงจากเวลาที่ใกล้ที่สุดในตอนนั้นขึ้นมาก่อน
+  // ตัวเลือกกะสำหรับ Filter: มีเฉพาะ "ทุกกะ" + กะที่มีอยู่จริงของวันนั้นๆ เรียงตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน)
   const shiftOptions = useMemo(() => {
-    const today = todayLocal()
-    const isToday = selectedDate === today
-    const now = new Date()
-    const currentMinutes = now.getHours() * 60 + now.getMinutes()
-
     // แหล่งที่มาของกะที่มีอยู่จริงของวันนั้นๆ (จาก availableShifts ที่ API ส่งมา หรือจาก plans ปัจจุบัน)
     const rawList = availableShifts.length > 0
       ? availableShifts
@@ -114,21 +77,20 @@ export function PlanningOverviewClient({
             id: key,
             label: `${start}–${end} (${typeLabel})`,
             shift_start: start,
+            shift_end: end,
           }
         })
 
-    // เรียงกะที่มีอยู่โดยเรียงจากเวลาที่ใกล้ที่สุดในตอนนั้นขึ้นมาก่อน
-    const sortedShifts = [...rawList].sort((a, b) => {
-      const scoreA = getShiftProximityScore(a.shift_start, currentMinutes, isToday)
-      const scoreB = getShiftProximityScore(b.shift_start, currentMinutes, isToday)
-      return scoreA - scoreB
-    })
+    // เรียงกะตามรอบวันทำงานจริง (กะแรก 06:00 → กะสุดท้าย 05:59 ของอีกวัน)
+    const sortedShifts = [...rawList].sort((a, b) =>
+      compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end)
+    )
 
     return [
       { id: 'all', label: 'ทุกกะ' },
       ...sortedShifts.map((s) => ({ id: s.id, label: s.label })),
     ]
-  }, [availableShifts, plans, selectedDate])
+  }, [availableShifts, plans])
 
   // รีเซ็ต selectedShift เป็น 'all' หากกะที่เลือกไว้เดิมไม่มีอยู่ในวันนั้นๆ
   useEffect(() => {
@@ -153,9 +115,8 @@ export function PlanningOverviewClient({
 
   const handlePlanUpdated = (updatedPlan: any) => {
     setPlans((prev) =>
-      sortPlansByNearestTime(
-        prev.map((item) => (item.id === updatedPlan.id ? { ...item, ...updatedPlan } : item)),
-        selectedDate
+      sortPlansByWorkdayShift(
+        prev.map((item) => (item.id === updatedPlan.id ? { ...item, ...updatedPlan } : item))
       )
     )
     setFeedbackMsg({ type: 'success', text: 'แก้ไขข้อมูลแพลนเรียบร้อยแล้ว' })
@@ -230,7 +191,7 @@ export function PlanningOverviewClient({
       })
       if (!res.ok) throw new Error('Failed to fetch plans')
       const data = await res.json()
-      setPlans(sortPlansByNearestTime(data.plans || [], selectedDate))
+      setPlans(sortPlansByWorkdayShift(data.plans || []))
       setStats(data.stats || { total_plans: 0, completed_plans: 0, total_missing: 0 })
       if (Array.isArray(data.available_shifts)) {
         setAvailableShifts(data.available_shifts)

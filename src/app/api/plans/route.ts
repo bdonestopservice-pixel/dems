@@ -3,6 +3,7 @@ import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { verifySession } from '@/lib/auth/session'
 import { getLiveUserWarehouses, hasWarehouseAccess } from '@/lib/auth/warehouse-auth'
 import { recordAuditLog } from '@/lib/audit-log'
+import { compareWorkdayShift } from '@/lib/namelist'
 import type { Plan } from '@/types'
 
 export const dynamic = 'force-dynamic'
@@ -169,55 +170,24 @@ export async function GET(request: NextRequest) {
     })
   }
 
-  // Helper คำนวณความใกล้ชิดของกะกับเวลาปัจจุบัน ("เวลาที่ใกล้ที่สุดในตอนนั้น")
-  const now = new Date()
-  const currentMinutes = now.getHours() * 60 + now.getMinutes()
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  // จัดเรียง available_shifts ตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน)
+  available_shifts.sort((a, b) =>
+    compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end)
+  )
 
-  const getShiftProximityScore = (startTime?: string | null, planDate?: string): number => {
-    if (!startTime) return 99999
-    const parts = startTime.trim().split(':')
-    const h = parseInt(parts[0], 10)
-    const m = parseInt(parts[1] || '0', 10)
-    if (isNaN(h)) return 99999
-    const shiftMinutes = h * 60 + m
-
-    if (planDate === today) {
-      // ถ้าเป็นวันนี้: กะที่กำลังจะมาถึง หรือเพิ่งเริ่มไปไม่เกิน 60 นาที (ongoing) จะมีคะแนนน้อย (ขึ้นก่อน)
-      const diff = shiftMinutes - currentMinutes
-      if (diff >= -60) {
-        return diff >= 0 ? diff : Math.abs(diff) + 0.1
-      } else {
-        // กะที่จบไปนานแล้ว (เช่น กะเช้าเมื่อเทียบกับเวลาเย็น) ให้อยู่ท้าย
-        return 2000 + Math.abs(diff)
-      }
-    }
-
-    // วันอื่น เรียงจากเช้าไปดึก (06:00 -> 23:00)
-    return shiftMinutes
-  }
-
-  // จัดเรียง available_shifts ตามเวลาที่ใกล้ที่สุดในตอนนั้น
-  available_shifts.sort((a, b) => {
-    const scoreA = getShiftProximityScore(a.shift_start, date || today)
-    const scoreB = getShiftProximityScore(b.shift_start, date || today)
-    return scoreA - scoreB
-  })
-
-  // จัดเรียง plans
+  // จัดเรียง plans ตามรอบวันทำงานแบบเดียวกับ Namelist และหน้ารายงาน
   plans.sort((a, b) => {
     // 1. ถ้าดูหลายวัน เรียงตามวันที่ล่าสุดก่อน (DESC)
     if (a.date !== b.date) {
       return (b.date || '').localeCompare(a.date || '')
     }
-    // 2. ในวันเดียวกัน เรียงตามเวลาที่ใกล้ที่สุดในตอนนั้นขึ้นมาก่อน
-    const scoreA = getShiftProximityScore(a.shift_start, a.date)
-    const scoreB = getShiftProximityScore(b.shift_start, b.date)
-    if (scoreA !== scoreB) {
-      return scoreA - scoreB
+    // 2. ในวันเดียวกัน เรียงตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน)
+    const shiftCmp = compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end)
+    if (shiftCmp !== 0) {
+      return shiftCmp
     }
-    // 3. หากเวลาเริ่มเท่ากัน เรียงตามชื่อแผนก
-    return (a.department_name || '').localeCompare(b.department_name || '')
+    // 3. หากกะเวลาเดียวกัน เรียงตามชื่อแผนก
+    return (a.department_name || '').localeCompare(b.department_name || '', 'th')
   })
 
   // Calculate statistics
