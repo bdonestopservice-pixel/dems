@@ -224,9 +224,9 @@ export function PlanningOverviewClient({
 
       <div className="flex-1 overflow-y-auto px-8 pt-2 pb-10">
         {/* Filter & Action Bar */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 mb-6">
           {/* Left filters */}
-          <div className="flex flex-1 flex-wrap items-center gap-2.5 min-w-0">
+          <div className="flex flex-1 flex-wrap lg:flex-nowrap items-center gap-2 min-w-0">
             {/* Date filter */}
             <div className="flex-shrink-0">
               <DateInput
@@ -262,8 +262,8 @@ export function PlanningOverviewClient({
             </div>
 
             {/* Department search */}
-            <div className="relative flex-1 min-w-[200px] max-w-md">
-              <Search className="w-4 h-4 text-[#9AA5B8] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <div className="relative flex-1 min-w-[130px] max-w-[240px]">
+              <Search className="w-4 h-4 text-[#9AA5B8] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="ค้นหาแผนก..."
@@ -293,7 +293,7 @@ export function PlanningOverviewClient({
                   setSelectedShift('all')
                   setSearchTerm('')
                 }}
-                className="inline-flex items-center gap-1.5 text-xs text-[#5B6B85] hover:text-[#E5484D] bg-white hover:bg-[#FCE8E8] border border-[#E1E6EF] hover:border-[#F87171]/40 font-medium px-3 py-2.5 rounded-xl shadow-2xs transition-all whitespace-nowrap cursor-pointer select-none flex-shrink-0"
+                className="inline-flex items-center gap-1.5 text-xs text-[#5B6B85] hover:text-[#E5484D] bg-white hover:bg-[#FCE8E8] border border-[#E1E6EF] hover:border-[#F87171]/40 font-medium px-2.5 py-2.5 rounded-xl shadow-2xs transition-all whitespace-nowrap cursor-pointer select-none flex-shrink-0"
                 title="ล้างค่าตัวกรองทั้งหมด"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -303,18 +303,18 @@ export function PlanningOverviewClient({
           </div>
 
           {/* Right Summary Stats & Create Button */}
-          <div className="flex items-center gap-4 self-end lg:self-auto flex-shrink-0">
-            <div className="text-xs text-[#5B6B85] font-medium hidden sm:flex items-center min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F8FAFC] border border-[#E1E6EF]">
+          <div className="flex items-center gap-2.5 self-end xl:self-auto flex-shrink-0">
+            <div className="text-xs text-[#5B6B85] font-medium hidden sm:flex items-center min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F8FAFC] border border-[#E1E6EF] whitespace-nowrap">
               {loading && stats.total_plans === 0 ? (
                 <div className="h-3.5 bg-gray-200/80 rounded w-44 animate-pulse" />
               ) : (
                 <>
-                  ทั้งหมด <span className="font-bold text-[#16233D] mx-1">{stats.total_plans}</span> แพลน · ครบแล้ว{' '}
-                  <span className="font-bold text-[#2E9E5B] mx-1">{stats.completed_plans}</span> · ส่ง Namelist{' '}
+                  ทั้งหมด <span className="font-bold text-[#16233D] mx-1">{stats.total_plans}</span> แพลน · ครบ{' '}
+                  <span className="font-bold text-[#2E9E5B] mx-1">{stats.completed_plans}</span> · ส่งแล้ว{' '}
                   <span className="font-bold text-[#2E6FE0] mx-1">
                     {plans.filter((p) => (p.current_count || 0) > 0 && (p.sent_count || 0) >= (p.current_count || 0)).length}/{stats.total_plans}
                   </span>{' '}
-                  · ยังขาดรวม <span className="font-bold text-[#E5484D] mx-1">{stats.total_missing}</span> คน
+                  · ขาด <span className="font-bold text-[#E5484D] mx-1">{stats.total_missing}</span> คน
                 </>
               )}
             </div>
