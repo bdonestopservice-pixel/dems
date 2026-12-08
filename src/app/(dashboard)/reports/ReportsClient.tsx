@@ -27,6 +27,24 @@ interface ReportsClientProps {
 
 type Toast = { type: 'success' | 'error'; text: string } | null
 
+interface ReportVerificationInfo {
+  sheet_key: string
+  verified_by?: string | null
+  verified_by_name?: string | null
+  verified_at?: string | null
+}
+
+function formatVerifiedTime(iso?: string | null): string {
+  if (!iso) return ''
+  try {
+    const d = new Date(iso)
+    if (isNaN(d.getTime())) return ''
+    return d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
 interface PpoSheet {
   id: string
   department: string
@@ -134,8 +152,10 @@ export function ReportsClient({
   // ใบที่ถูกติ๊กเลือกสำหรับ Export
   const [selectedSheetIds, setSelectedSheetIds] = useState<Set<string>>(new Set())
 
-  // ใบที่ผ่านการตรวจแล้ว (ตรวจแล้ว / รอตรวจ) เก็บใน localStorage อิงตามวันที่
-  const [verifiedSheetIds, setVerifiedSheetIds] = useState<Set<string>>(new Set())
+  // ใบที่ผ่านการตรวจแล้ว (ตรวจแล้ว / รอตรวจ) เก็บจริงบนฐานข้อมูล Supabase
+  const [verifiedMap, setVerifiedMap] = useState<Record<string, ReportVerificationInfo>>({})
+  const [verifyingSheetId, setVerifyingSheetId] = useState<string | null>(null)
+  const [verificationTableMissing, setVerificationTableMissing] = useState<boolean>(false)
 
   // สถานะการ Export
   const [exporting, setExporting] = useState<boolean>(false)
@@ -155,7 +175,7 @@ export function ReportsClient({
     setWarehouses(isSuperAdmin ? allWarehouses : allWarehouses.filter((w) => userWarehouses.includes(w.id)))
   }, [isSuperAdmin, userWarehouses, allWarehouses])
 
-  // โหลด Namelist ตามวันและคลัง
+  // โหลด Namelist + สถานะการตรวจใบจากฐานข้อมูลพร้อมกัน
   const fetchEntries = useCallback(async () => {
     if (!date) return
     setLoading(true)
@@ -166,17 +186,39 @@ export function ReportsClient({
         warehouse,
         _t: String(Date.now()),
       })
-      const res = await fetch(`/api/namelist?${params.toString()}`, {
-        cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache' },
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'โหลดข้อมูล Namelist ไม่สำเร็จ')
+      const [nlRes, verRes] = await Promise.all([
+        fetch(`/api/namelist?${params.toString()}`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache' },
+        }),
+        fetch(`/api/reports/verifications?${params.toString()}`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache' },
+        }).catch(() => null),
+      ])
+
+      const data = await nlRes.json()
+      if (!nlRes.ok) throw new Error(data.error || 'โหลดข้อมูล Namelist ไม่สำเร็จ')
       const fetchedEntries: NamelistEntry[] = data.entries || []
       setEntries(fetchedEntries)
+
+      if (verRes && verRes.ok) {
+        const verData = await verRes.json()
+        setVerificationTableMissing(Boolean(verData.table_missing))
+        const nextMap: Record<string, ReportVerificationInfo> = {}
+        for (const row of verData.verifications || []) {
+          if (row.sheet_key) {
+            nextMap[row.sheet_key] = row
+          }
+        }
+        setVerifiedMap(nextMap)
+      } else {
+        setVerifiedMap({})
+      }
     } catch (err: any) {
       setLoadError(err.message || 'โหลดข้อมูลไม่สำเร็จ')
       setEntries([])
+      setVerifiedMap({})
     } finally {
       setLoading(false)
     }
@@ -186,22 +228,7 @@ export function ReportsClient({
     fetchEntries()
   }, [fetchEntries])
 
-  // โหลดสถานะใบที่ตรวจแล้วจาก localStorage ตามวันที่และคลัง
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    try {
-      const storageKey = `dems_ppo_verified_${warehouse}_${date}`
-      const saved = localStorage.getItem(storageKey)
-      if (saved) {
-        const parsed: string[] = JSON.parse(saved)
-        setVerifiedSheetIds(new Set(parsed))
-      } else {
-        setVerifiedSheetIds(new Set())
-      }
-    } catch {
-      setVerifiedSheetIds(new Set())
-    }
-  }, [warehouse, date])
+  const verifiedSheetIds = useMemo(() => new Set(Object.keys(verifiedMap)), [verifiedMap])
 
   // แยก Namelist เป็นใบตาม (กะ + แผนก + คลัง) และเรียงลำดับเวลาตามกะแบบ Namelist
   const sheets = useMemo<PpoSheet[]>(() => {
@@ -302,24 +329,86 @@ export function ReportsClient({
   const progressPercent =
     totalSheets > 0 ? Math.min(100, Math.round((verifiedCount / totalSheets) * 100)) : 0
 
-  // สลับสถานะ "ตรวจแล้ว" / "รอตรวจ" ของใบ
-  const toggleVerifySheet = (sheetId: string) => {
-    setVerifiedSheetIds((prev) => {
-      const next = new Set(prev)
-      const isNowVerified = !next.has(sheetId)
+  // สลับสถานะ "ตรวจแล้ว" / "รอตรวจ" ของใบ และบันทึกลงฐานข้อมูลจริง
+  const toggleVerifySheet = async (sheet: PpoSheet) => {
+    if (verifyingSheetId) return
+    const sheetId = sheet.id
+    const prevInfo = verifiedMap[sheetId]
+    const isNowVerified = !prevInfo
+
+    setVerifyingSheetId(sheetId)
+
+    // Optimistic update
+    setVerifiedMap((prev) => {
+      const next = { ...prev }
       if (isNowVerified) {
-        next.add(sheetId)
-        // ติ๊กเลือกให้อัตโนมัติเมื่อตรวจใบนี้แล้ว เพื่อความสะดวกในการ Export
-        setSelectedSheetIds((s) => new Set(s).add(sheetId))
+        next[sheetId] = {
+          sheet_key: sheetId,
+          verified_by: session.userId,
+          verified_by_name: session.name,
+          verified_at: new Date().toISOString(),
+        }
       } else {
-        next.delete(sheetId)
+        delete next[sheetId]
       }
-      try {
-        const storageKey = `dems_ppo_verified_${warehouse}_${date}`
-        localStorage.setItem(storageKey, JSON.stringify(Array.from(next)))
-      } catch {}
       return next
     })
+    if (isNowVerified) {
+      setSelectedSheetIds((s) => new Set(s).add(sheetId))
+    }
+
+    try {
+      const res = await fetch('/api/reports/verifications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date,
+          warehouse: sheet.warehouse,
+          sheet_key: sheetId,
+          verified: isNowVerified,
+          department_name: sheet.department,
+          shift_label: sheet.shiftLabel,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        if (data.table_missing) setVerificationTableMissing(true)
+        throw new Error(data.error || 'บันทึกสถานะการตรวจใบไม่สำเร็จ')
+      }
+
+      if (isNowVerified && data.verification) {
+        setVerifiedMap((prev) => ({
+          ...prev,
+          [sheetId]: data.verification,
+        }))
+        showToast({
+          type: 'success',
+          text: `บันทึกตรวจใบ ${sheet.department} (${sheet.shiftRange}) เรียบร้อยแล้ว`,
+        })
+      } else {
+        showToast({
+          type: 'success',
+          text: `ยกเลิกสถานะตรวจใบ ${sheet.department} (${sheet.shiftRange}) แล้ว`,
+        })
+      }
+    } catch (err: any) {
+      // Revert optimistic update on failure
+      setVerifiedMap((prev) => {
+        const next = { ...prev }
+        if (prevInfo) {
+          next[sheetId] = prevInfo
+        } else {
+          delete next[sheetId]
+        }
+        return next
+      })
+      showToast({
+        type: 'error',
+        text: err?.message || 'บันทึกสถานะการตรวจใบไม่สำเร็จ',
+      })
+    } finally {
+      setVerifyingSheetId(null)
+    }
   }
 
   // เลือก/ไม่เลือก ใบสำหรับส่งออก Excel
@@ -402,6 +491,17 @@ export function ReportsClient({
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
             )}
             <span>{toast.text}</span>
+          </div>
+        )}
+
+        {/* แจ้งเตือนหากยังไม่ได้สร้างตาราง report_verifications ใน Supabase */}
+        {verificationTableMissing && (
+          <div className="mb-4 p-3.5 rounded-xl bg-[#FEF3E2] border border-[#F5A623]/40 flex items-start gap-2.5 text-xs text-[#B45F17]">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-[#F5A623]" />
+            <div>
+              <span className="font-bold text-[#16233D]">ยังไม่ได้สร้างตารางเก็บสถานะตรวจใบใน Supabase:</span>{' '}
+              กรุณารันไฟล์ <code className="bg-white px-1.5 py-0.5 rounded border border-[#E1E6EF] font-mono text-[11px]">supabase/add_report_verifications.sql</code> ใน Supabase SQL Editor เพื่อให้บันทึกสถานะตรวจใบได้จริงและเห็นตรงกันทุกบัญชี
+            </div>
           </div>
         )}
 
@@ -588,8 +688,16 @@ export function ReportsClient({
                       </div>
                     </div>
 
-                    <div className="flex-shrink-0">
+                    <div className="flex flex-col items-end gap-1 flex-shrink-0">
                       {getInspectionBadge(verifiedSheetIds.has(activeSheet.id))}
+                      {verifiedMap[activeSheet.id]?.verified_by_name && (
+                        <span className="text-[10px] text-[#5B6B85] whitespace-nowrap">
+                          โดย {verifiedMap[activeSheet.id].verified_by_name}
+                          {verifiedMap[activeSheet.id].verified_at
+                            ? ` · ${formatVerifiedTime(verifiedMap[activeSheet.id].verified_at)}`
+                            : ''}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -655,19 +763,29 @@ export function ReportsClient({
                       {verifiedSheetIds.has(activeSheet.id) ? (
                         <button
                           type="button"
-                          onClick={() => toggleVerifySheet(activeSheet.id)}
-                          className="px-4 py-2.5 rounded-xl border border-[#E1E6EF] hover:border-red-200 hover:bg-[#FDECEC] text-[#5B6B85] hover:text-[#E5484D] text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                          disabled={verifyingSheetId === activeSheet.id}
+                          onClick={() => toggleVerifySheet(activeSheet)}
+                          className="px-4 py-2.5 rounded-xl border border-[#E1E6EF] hover:border-red-200 hover:bg-[#FDECEC] text-[#5B6B85] hover:text-[#E5484D] text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-60"
                         >
-                          <Check className="w-4 h-4 text-[#10B981]" />
+                          {verifyingSheetId === activeSheet.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-[#5B6B85]" />
+                          ) : (
+                            <Check className="w-4 h-4 text-[#10B981]" />
+                          )}
                           <span>ตรวจแล้ว (คลิกเพื่อยกเลิก)</span>
                         </button>
                       ) : (
                         <button
                           type="button"
-                          onClick={() => toggleVerifySheet(activeSheet.id)}
-                          className="px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] active:bg-[#047857] text-white text-xs font-bold transition-all shadow-sm flex items-center gap-2 cursor-pointer"
+                          disabled={verifyingSheetId === activeSheet.id}
+                          onClick={() => toggleVerifySheet(activeSheet)}
+                          className="px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] active:bg-[#047857] text-white text-xs font-bold transition-all shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-60"
                         >
-                          <Check className="w-4 h-4 text-white" />
+                          {verifyingSheetId === activeSheet.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin text-white" />
+                          ) : (
+                            <Check className="w-4 h-4 text-white" />
+                          )}
                           <span>ยืนยัน ตรวจใบนี้แล้ว</span>
                         </button>
                       )}
