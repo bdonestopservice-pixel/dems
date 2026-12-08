@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import Link from 'next/link'
-import { Plus, Search, Pencil, Users, Calendar, AlertCircle, CheckCircle2, Trash2, Loader2, RotateCcw, X, Sun, Moon, Clock, Send } from 'lucide-react'
+import { Plus, Search, Pencil, Users, Calendar, AlertCircle, CheckCircle2, Trash2, Loader2, RotateCcw, X, Send } from 'lucide-react'
 import { Topbar } from '@/components/layout/Topbar'
 import { formatThaiDate, todayLocal } from '@/lib/utils'
 import { compareWorkdayShift } from '@/lib/namelist'
@@ -52,7 +52,6 @@ export function PlanningOverviewClient({
   // Filters
   const [selectedWarehouse, setSelectedWarehouse] = useState<string>(initialWarehouse || 'all')
   const [selectedShift, setSelectedShift] = useState<string>('all')
-  const [shiftTypeFilter, setShiftTypeFilter] = useState<'all' | 'D' | 'N' | 'H'>('all')
   const [selectedDate, setSelectedDate] = useState<string>(initialDate || todayLocal())
   const [searchTerm, setSearchTerm] = useState<string>('')
   const [debouncedSearch, setDebouncedSearch] = useState<string>('')
@@ -292,7 +291,6 @@ export function PlanningOverviewClient({
                   setSelectedDate('')
                   setSelectedWarehouse('all')
                   setSelectedShift('all')
-                  setShiftTypeFilter('all')
                   setSearchTerm('')
                 }}
                 className="inline-flex items-center gap-1.5 text-xs text-[#5B6B85] hover:text-[#E5484D] bg-white hover:bg-[#FCE8E8] border border-[#E1E6EF] hover:border-[#F87171]/40 font-medium px-3 py-2.5 rounded-xl shadow-2xs transition-all whitespace-nowrap cursor-pointer select-none flex-shrink-0"
@@ -312,8 +310,11 @@ export function PlanningOverviewClient({
               ) : (
                 <>
                   ทั้งหมด <span className="font-bold text-[#16233D] mx-1">{stats.total_plans}</span> แพลน · ครบแล้ว{' '}
-                  <span className="font-bold text-[#2E9E5B] mx-1">{stats.completed_plans}</span> · ยังขาดรวม{' '}
-                  <span className="font-bold text-[#E5484D] mx-1">{stats.total_missing}</span> คน
+                  <span className="font-bold text-[#2E9E5B] mx-1">{stats.completed_plans}</span> · ส่ง Namelist{' '}
+                  <span className="font-bold text-[#2E6FE0] mx-1">
+                    {plans.filter((p) => (p.current_count || 0) > 0 && (p.sent_count || 0) >= (p.current_count || 0)).length}/{stats.total_plans}
+                  </span>{' '}
+                  · ยังขาดรวม <span className="font-bold text-[#E5484D] mx-1">{stats.total_missing}</span> คน
                 </>
               )}
             </div>
@@ -397,300 +398,174 @@ export function PlanningOverviewClient({
             </div>
           </div>
         ) : (
-          /* Grid of Plan Cards + Shift/Namelist Summary Bar */
-          (() => {
-            const dayPlansCount = plans.filter((p) => (p.shift_type || 'D') === 'D').length
-            const nightPlansCount = plans.filter((p) => p.shift_type === 'N').length
-            const halfPlansCount = plans.filter((p) => p.shift_type === 'H').length
-            const sentCompletePlansCount = plans.filter(
-              (p) => (p.current_count || 0) > 0 && (p.sent_count || 0) >= (p.current_count || 0)
-            ).length
-            const visiblePlans =
-              shiftTypeFilter === 'all'
-                ? plans
-                : plans.filter((p) => (p.shift_type || 'D') === shiftTypeFilter)
+          /* Grid of Plan Cards */
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {plans.map((p) => {
+              const current = p.current_count || 0
+              const sentCount = p.sent_count || 0
+              const required = p.required_count || 0
+              const isFull = (current >= required && required > 0) || current >= 500
+              const isZero = current === 0
+              const missing = Math.max(0, required - current)
+              const percent = required > 0 ? Math.min(100, Math.round((current / required) * 100)) : 0
+              const shiftType = p.shift_type || 'D'
+              const isAllSent = current > 0 && sentCount >= current
+              const isPartialSent = sentCount > 0 && sentCount < current
 
-            return (
-              <>
-                {/* แถบสรุปภาพรวมกะเช้า/กะดึก และสถานะส่ง Namelist (กดกรองกะได้ทันทีใน 1 คลิก) */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShiftTypeFilter('all')}
-                      className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border transition-all cursor-pointer ${
-                        shiftTypeFilter === 'all'
-                          ? 'bg-[#2E6FE0] text-white border-[#2558B8] shadow-2xs'
-                          : 'bg-white text-[#5B6B85] border-[#E1E6EF] hover:bg-[#F8FAFC]'
-                      }`}
-                    >
-                      <span>ทั้งหมด</span>
-                      <span
-                        className={`text-[11px] font-bold px-1.5 py-0.5 rounded-full tabular-nums ${
-                          shiftTypeFilter === 'all'
-                            ? 'bg-white/20 text-white'
-                            : 'bg-[#EEF3FC] text-[#2E6FE0]'
-                        }`}
-                      >
-                        {plans.length}
+              let progressColor = 'bg-[#2E6FE0]'
+              if (isFull) {
+                progressColor = 'bg-[#2E9E5B]'
+              } else if (isZero) {
+                progressColor = 'bg-[#E5484D]'
+              } else if (percent >= 50) {
+                progressColor = 'bg-[#EAB308]'
+              }
+
+              return (
+                <div
+                  key={p.id}
+                  className="bg-white rounded-2xl border border-[#E1E6EF] p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+                >
+                  {/* Card Header: Date & Actions (Edit + Delete) */}
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#5B6B85]">
+                        {formatThaiDate(p.date)}
                       </span>
-                    </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditingPlan(p)}
+                          title="แก้ไขแผนก / กะ / รายละเอียดแพลน"
+                          className="w-7 h-7 flex items-center justify-center rounded-lg text-[#5B6B85] hover:text-[#2E6FE0] hover:bg-[#EEF3FC] border border-transparent hover:border-[#E1E6EF] transition-colors"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setShiftTypeFilter(shiftTypeFilter === 'D' ? 'all' : 'D')}
-                      className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border transition-all cursor-pointer ${
-                        shiftTypeFilter === 'D'
-                          ? 'bg-[#FFF4E5] text-[#D97706] border-[#F59E0B] shadow-2xs'
-                          : 'bg-white text-[#5B6B85] border-[#E1E6EF] hover:bg-[#FFFBEB]'
-                      }`}
-                    >
-                      <Sun className="w-3.5 h-3.5 text-[#D97706]" />
-                      <span>กะเช้า</span>
-                      <span className="text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309] tabular-nums">
-                        {dayPlansCount}
+                        <button
+                          type="button"
+                          onClick={() => setPlanToDelete(p)}
+                          disabled={deletingPlanId === p.id}
+                          title="ลบแพลนนี้"
+                          className="w-7 h-7 flex items-center justify-center rounded-lg text-[#9AA5B8] hover:text-[#E5484D] hover:bg-[#FCE8E8] border border-transparent hover:border-[#F87171]/40 transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          {deletingPlanId === p.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E5484D]" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Department Title */}
+                    <h3 className="text-base font-bold text-[#16233D] mt-2 tracking-tight line-clamp-1">
+                      {p.department_name}
+                    </h3>
+
+                    {/* Warehouse & Shift Subtitle */}
+                    <div className="flex items-center gap-1.5 mt-0.5 text-xs text-[#5B6B85]">
+                      <span className="font-semibold text-[#16233D]">{p.warehouse}</span>
+                      {p.shift_start && p.shift_end && (
+                        <>
+                          <span>·</span>
+                          <span className="text-[11px] tabular-nums">
+                            {p.shift_start}–{p.shift_end} ({shiftType === 'N' ? 'Night' : shiftType === 'H' ? 'Half' : 'Day'})
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Progress Bar */}
+                    <div className="h-1.5 w-full bg-[#E1E6EF] rounded-full overflow-hidden mt-4">
+                      <div
+                        className={`h-full ${progressColor} transition-all duration-300 rounded-full`}
+                        style={{ width: `${percent}%` }}
+                      />
+                    </div>
+
+                    {/* Count & Status Badge */}
+                    <div className="flex items-center justify-between mt-3">
+                      <span className="text-xs font-bold text-[#16233D] tabular-nums">
+                        {current} / {required} คน
                       </span>
-                    </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setShiftTypeFilter(shiftTypeFilter === 'N' ? 'all' : 'N')}
-                      className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border transition-all cursor-pointer ${
-                        shiftTypeFilter === 'N'
-                          ? 'bg-[#F3E8FF] text-[#7C3AED] border-[#A855F7] shadow-2xs'
-                          : 'bg-white text-[#5B6B85] border-[#E1E6EF] hover:bg-[#FAF5FF]'
-                      }`}
-                    >
-                      <Moon className="w-3.5 h-3.5 text-[#7C3AED]" />
-                      <span>กะดึก</span>
-                      <span className="text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-[#EDE9FE] text-[#6D28D9] tabular-nums">
-                        {nightPlansCount}
-                      </span>
-                    </button>
-
-                    {halfPlansCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setShiftTypeFilter(shiftTypeFilter === 'H' ? 'all' : 'H')}
-                        className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border transition-all cursor-pointer ${
-                          shiftTypeFilter === 'H'
-                            ? 'bg-[#EEF3FC] text-[#2E6FE0] border-[#2E6FE0] shadow-2xs'
-                            : 'bg-white text-[#5B6B85] border-[#E1E6EF] hover:bg-[#F8FAFC]'
-                        }`}
-                      >
-                        <Clock className="w-3.5 h-3.5 text-[#2E6FE0]" />
-                        <span>กะพิเศษ</span>
-                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-[#DBEAFE] text-[#1D4ED8] tabular-nums">
-                          {halfPlansCount}
+                      {isFull ? (
+                        <span className="inline-flex items-center text-[11px] font-semibold text-[#2E9E5B] bg-[#E7F6ED] px-2 py-0.5 rounded-full">
+                          ครบแล้ว
                         </span>
-                      </button>
+                      ) : isZero ? (
+                        <span className="inline-flex items-center text-[11px] font-semibold text-[#E5484D] bg-[#FCE8E8] px-2 py-0.5 rounded-full">
+                          ยังไม่มีคนเลย
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center text-[11px] font-semibold text-[#B45F17] bg-[#FEF3E2] px-2 py-0.5 rounded-full">
+                          ขาด {missing}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Namelist Send Status Pill */}
+                    <div className="mt-2.5">
+                      {isAllSent ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16A34A] bg-[#DCFCE7] border border-[#BBF7D0] px-2.5 py-0.5 rounded-full tabular-nums">
+                          <CheckCircle2 className="w-3 h-3 flex-shrink-0" />
+                          ส่ง Namelist แล้ว {sentCount}/{current}
+                        </span>
+                      ) : isPartialSent ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2E6FE0] bg-[#EEF3FC] border border-[#BFDBFE] px-2.5 py-0.5 rounded-full tabular-nums">
+                          <Send className="w-3 h-3 flex-shrink-0" />
+                          ส่ง Namelist แล้ว {sentCount}/{current}
+                        </span>
+                      ) : current > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B45F17] bg-[#FEF3E2] border border-[#FDE68A] px-2.5 py-0.5 rounded-full tabular-nums">
+                          <Send className="w-3 h-3 flex-shrink-0" />
+                          รอส่ง Namelist (0/{current})
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9AA5B8] bg-[#F4F6FA] border border-[#E1E6EF] px-2.5 py-0.5 rounded-full">
+                          ยังไม่ได้ส่ง Namelist
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Bottom Action Buttons */}
+                  <div className="mt-4">
+                    {isFull ? (
+                      <Link
+                        href={`/planning/${p.id}`}
+                        className="w-full block text-center py-2 px-3 rounded-xl text-xs font-semibold border border-[#E1E6EF] text-[#5B6B85] hover:bg-[#F4F6FA] hover:text-[#16233D] transition-colors"
+                      >
+                        ดูรายละเอียดหน้ารายชื่อ ({current} คน)
+                      </Link>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2">
+                        <Link
+                          href={`/planning/${p.id}`}
+                          title="ดูรายละเอียดหน้ารายชื่อแพลน"
+                          className="w-full block text-center py-2 px-2 rounded-xl text-xs font-semibold border border-[#E1E6EF] text-[#5B6B85] hover:bg-[#F4F6FA] hover:text-[#16233D] transition-colors"
+                        >
+                          ดูรายละเอียด
+                        </Link>
+                        <Link
+                          href={`/planning/${p.id}/add`}
+                          title="เพิ่มพนักงานเข้าแพลน"
+                          className={`w-full block text-center py-2 px-2 rounded-xl text-xs font-semibold border transition-colors ${
+                            isZero
+                              ? 'border-[#F87171] bg-white text-[#E5484D] hover:bg-[#FCE8E8]'
+                              : 'border-[#2E6FE0] bg-white text-[#2E6FE0] hover:bg-[#EEF3FC]'
+                          }`}
+                        >
+                          + เพิ่มพนักงาน
+                        </Link>
+                      </div>
                     )}
                   </div>
-
-                  <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5B6B85] bg-white border border-[#E1E6EF] px-3 py-1.5 rounded-xl">
-                    <Send className="w-3.5 h-3.5 text-[#2E9E5B]" />
-                    <span>ส่ง Namelist ครบแล้ว</span>
-                    <span className="font-bold text-[#2E9E5B] tabular-nums">
-                      {sentCompletePlansCount}/{plans.length}
-                    </span>
-                    <span>แพลน</span>
-                  </div>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                  {visiblePlans.map((p) => {
-                    const current = p.current_count || 0
-                    const sentCount = p.sent_count || 0
-                    const required = p.required_count || 0
-                    const isFull = (current >= required && required > 0) || current >= 500
-                    const isZero = current === 0
-                    const missing = Math.max(0, required - current)
-                    const percent = required > 0 ? Math.min(100, Math.round((current / required) * 100)) : 0
-                    const shiftType = p.shift_type || 'D'
-                    const isAllSent = current > 0 && sentCount >= current
-                    const isPartialSent = sentCount > 0 && sentCount < current
-
-                    let progressColor = 'bg-[#2E6FE0]'
-                    if (isFull) {
-                      progressColor = 'bg-[#2E9E5B]'
-                    } else if (isZero) {
-                      progressColor = 'bg-[#E5484D]'
-                    } else if (percent >= 50) {
-                      progressColor = 'bg-[#EAB308]'
-                    }
-
-                    const shiftBadgeCls =
-                      shiftType === 'N'
-                        ? 'bg-[#F3E8FF] text-[#7C3AED] border-[#DDD6FE]'
-                        : shiftType === 'H'
-                        ? 'bg-[#EEF3FC] text-[#2E6FE0] border-[#BFDBFE]'
-                        : 'bg-[#FFF4E5] text-[#D97706] border-[#FDE68A]'
-
-                    const shiftBadgeLabel =
-                      shiftType === 'N' ? 'กะดึก' : shiftType === 'H' ? 'กะพิเศษ' : 'กะเช้า'
-
-                    return (
-                      <div
-                        key={p.id}
-                        className="bg-white rounded-2xl border border-[#E1E6EF] p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
-                      >
-                        {/* Card Header: Date + Shift Type Badge & Actions (Edit + Delete) */}
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-xs font-bold text-[#5B6B85] whitespace-nowrap">
-                                {formatThaiDate(p.date)}
-                              </span>
-                              <span
-                                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${shiftBadgeCls}`}
-                              >
-                                {shiftType === 'N' ? (
-                                  <Moon className="w-2.5 h-2.5" />
-                                ) : shiftType === 'H' ? (
-                                  <Clock className="w-2.5 h-2.5" />
-                                ) : (
-                                  <Sun className="w-2.5 h-2.5" />
-                                )}
-                                {shiftBadgeLabel}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1 flex-shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => setEditingPlan(p)}
-                                title="แก้ไขแผนก / กะ / รายละเอียดแพลน"
-                                className="w-7 h-7 flex items-center justify-center rounded-lg text-[#5B6B85] hover:text-[#2E6FE0] hover:bg-[#EEF3FC] border border-transparent hover:border-[#E1E6EF] transition-colors"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => setPlanToDelete(p)}
-                                disabled={deletingPlanId === p.id}
-                                title="ลบแพลนนี้"
-                                className="w-7 h-7 flex items-center justify-center rounded-lg text-[#9AA5B8] hover:text-[#E5484D] hover:bg-[#FCE8E8] border border-transparent hover:border-[#F87171]/40 transition-colors disabled:opacity-50 cursor-pointer"
-                              >
-                                {deletingPlanId === p.id ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E5484D]" />
-                                ) : (
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Department Title */}
-                          <h3 className="text-base font-bold text-[#16233D] mt-2 tracking-tight line-clamp-1">
-                            {p.department_name}
-                          </h3>
-
-                          {/* Warehouse & Shift Subtitle */}
-                          <div className="flex items-center gap-1.5 mt-0.5 text-xs text-[#5B6B85]">
-                            <span className="font-semibold text-[#16233D]">{p.warehouse}</span>
-                            {p.shift_start && p.shift_end && (
-                              <>
-                                <span>·</span>
-                                <span className="text-[11px] tabular-nums">
-                                  {p.shift_start}–{p.shift_end} ({shiftType === 'N' ? 'Night' : shiftType === 'H' ? 'Half' : 'Day'})
-                                </span>
-                              </>
-                            )}
-                          </div>
-
-                          {/* Progress Bar */}
-                          <div className="h-1.5 w-full bg-[#E1E6EF] rounded-full overflow-hidden mt-4">
-                            <div
-                              className={`h-full ${progressColor} transition-all duration-300 rounded-full`}
-                              style={{ width: `${percent}%` }}
-                            />
-                          </div>
-
-                          {/* Count & Status Badge */}
-                          <div className="flex items-center justify-between mt-3">
-                            <span className="text-xs font-bold text-[#16233D] tabular-nums">
-                              {current} / {required} คน
-                            </span>
-
-                            {isFull ? (
-                              <span className="inline-flex items-center text-[11px] font-semibold text-[#2E9E5B] bg-[#E7F6ED] px-2 py-0.5 rounded-full">
-                                ครบแล้ว
-                              </span>
-                            ) : isZero ? (
-                              <span className="inline-flex items-center text-[11px] font-semibold text-[#E5484D] bg-[#FCE8E8] px-2 py-0.5 rounded-full">
-                                ยังไม่มีคนเลย
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center text-[11px] font-semibold text-[#B45F17] bg-[#FEF3E2] px-2 py-0.5 rounded-full">
-                                ขาด {missing}
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Namelist Send Status Pill */}
-                          <div className="mt-2.5">
-                            {isAllSent ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16A34A] bg-[#DCFCE7] border border-[#BBF7D0] px-2.5 py-0.5 rounded-full tabular-nums">
-                                <CheckCircle2 className="w-3 h-3 flex-shrink-0" />
-                                ส่ง Namelist แล้ว {sentCount}/{current}
-                              </span>
-                            ) : isPartialSent ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2E6FE0] bg-[#EEF3FC] border border-[#BFDBFE] px-2.5 py-0.5 rounded-full tabular-nums">
-                                <Send className="w-3 h-3 flex-shrink-0" />
-                                ส่ง Namelist แล้ว {sentCount}/{current}
-                              </span>
-                            ) : current > 0 ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B45F17] bg-[#FEF3E2] border border-[#FDE68A] px-2.5 py-0.5 rounded-full tabular-nums">
-                                <Send className="w-3 h-3 flex-shrink-0" />
-                                รอส่ง Namelist (0/{current})
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9AA5B8] bg-[#F4F6FA] border border-[#E1E6EF] px-2.5 py-0.5 rounded-full">
-                                ยังไม่ได้ส่ง Namelist
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Bottom Action Buttons */}
-                        <div className="mt-4">
-                          {isFull ? (
-                            <Link
-                              href={`/planning/${p.id}`}
-                              className="w-full block text-center py-2 px-3 rounded-xl text-xs font-semibold border border-[#E1E6EF] text-[#5B6B85] hover:bg-[#F4F6FA] hover:text-[#16233D] transition-colors"
-                            >
-                              ดูรายละเอียดหน้ารายชื่อ ({current} คน)
-                            </Link>
-                          ) : (
-                            <div className="grid grid-cols-2 gap-2">
-                              <Link
-                                href={`/planning/${p.id}`}
-                                title="ดูรายละเอียดหน้ารายชื่อแพลน"
-                                className="w-full block text-center py-2 px-2 rounded-xl text-xs font-semibold border border-[#E1E6EF] text-[#5B6B85] hover:bg-[#F4F6FA] hover:text-[#16233D] transition-colors"
-                              >
-                                ดูรายละเอียด
-                              </Link>
-                              <Link
-                                href={`/planning/${p.id}/add`}
-                                title="เพิ่มพนักงานเข้าแพลน"
-                                className={`w-full block text-center py-2 px-2 rounded-xl text-xs font-semibold border transition-colors ${
-                                  isZero
-                                    ? 'border-[#F87171] bg-white text-[#E5484D] hover:bg-[#FCE8E8]'
-                                    : 'border-[#2E6FE0] bg-white text-[#2E6FE0] hover:bg-[#EEF3FC]'
-                                }`}
-                              >
-                                + เพิ่มพนักงาน
-                              </Link>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </>
-            )
-          })()
+              )
+            })}
+          </div>
         )}
       </div>
 
