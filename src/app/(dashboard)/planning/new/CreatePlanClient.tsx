@@ -226,7 +226,7 @@ export function CreatePlanClient({ session }: CreatePlanClientProps) {
     <>
       <Topbar session={session} title="จัดแพลนพนักงาน" subtitle="วางแผนจำนวนคนที่ต้องการแต่ละวัน" />
 
-      <div className="flex-1 overflow-y-auto px-8 pb-12">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pb-12">
         {/* Navigation Breadcrumb */}
         <div className="mb-4">
           <Link
@@ -255,9 +255,9 @@ export function CreatePlanClient({ session }: CreatePlanClientProps) {
         )}
 
         {/* Plan Table Card */}
-        <div className="bg-white rounded-2xl border border-[#E1E6EF] p-6 shadow-sm">
+        <div className="bg-white rounded-2xl border border-[#E1E6EF] p-4 sm:p-6 shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full min-w-[780px] text-left border-collapse">
               <thead>
                 <tr className="border-b border-[#E1E6EF] text-xs font-bold text-[#5B6B85]">
                   <th className="pb-3.5 font-bold w-[180px]">วันที่</th>

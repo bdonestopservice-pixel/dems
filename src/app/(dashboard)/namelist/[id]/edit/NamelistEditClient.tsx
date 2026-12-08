@@ -183,7 +183,7 @@ export function NamelistEditClient({ session, entryId, backWarehouse }: Namelist
     <>
       <Topbar session={session} title="แก้ไขข้อมูล Namelist" subtitle="แก้ไขรายการของพนักงาน 1 คน" />
 
-      <div className="flex-1 overflow-y-auto px-8 pb-10">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pb-10">
         <div className="max-w-[560px] mx-auto">
           <div className="mb-4">
             <Link

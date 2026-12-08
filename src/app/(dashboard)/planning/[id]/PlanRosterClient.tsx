@@ -281,7 +281,7 @@ export function PlanRosterClient({ session, planId }: PlanRosterClientProps) {
     <>
       <Topbar session={session} title="จัดแพลนพนักงาน" subtitle="วางแผนจำนวนคนที่ต้องการแต่ละวัน" />
 
-      <div className="flex-1 overflow-y-auto px-8 pb-24">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pb-36 sm:pb-24">
         {/* Navigation Breadcrumb */}
         <div className="mb-4">
           <Link
@@ -294,8 +294,8 @@ export function PlanRosterClient({ session, planId }: PlanRosterClientProps) {
         </div>
 
         {/* Page Title & Add Button */}
-        <div className="flex items-center justify-between mb-5">
-          <h2 className="text-xl font-bold text-[#16233D] tracking-tight">รายชื่อในแพลน</h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-5">
+          <h2 className="text-lg sm:text-xl font-bold text-[#16233D] tracking-tight">รายชื่อในแพลน</h2>
 
           {isFull ? (
             <span
@@ -319,7 +319,7 @@ export function PlanRosterClient({ session, planId }: PlanRosterClientProps) {
         </div>
 
         {/* Summary Banner matching Mockup 4 */}
-        <div className="bg-white rounded-2xl border border-[#E1E6EF] px-6 py-4 shadow-sm mb-6">
+        <div className="bg-white rounded-2xl border border-[#E1E6EF] px-4 sm:px-6 py-4 shadow-sm mb-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             {/* Left Plan Details */}
             <div className="flex flex-wrap items-center gap-2.5">
@@ -361,8 +361,8 @@ export function PlanRosterClient({ session, planId }: PlanRosterClientProps) {
             </div>
 
             {/* Right Progress & Status */}
-            <div className="flex items-center gap-4 flex-1 max-w-md md:justify-end">
-              <div className="w-48 bg-[#E1E6EF] h-2 rounded-full overflow-hidden">
+            <div className="flex items-center gap-3 sm:gap-4 flex-1 max-w-md md:justify-end">
+              <div className="flex-1 sm:flex-none sm:w-48 bg-[#E1E6EF] h-2 rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-300 rounded-full ${
                     isFull ? 'bg-[#2E9E5B]' : percent >= 50 ? 'bg-[#EAB308]' : 'bg-[#2E6FE0]'
@@ -562,26 +562,26 @@ export function PlanRosterClient({ session, planId }: PlanRosterClientProps) {
       {/* Fixed Bottom Action Bar matching Mockup 4 */}
       <div
         className={cn(
-          'fixed bottom-0 right-0 bg-white border-t border-[#E1E6EF] px-8 py-3.5 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-3 z-20 transition-all duration-300 ease-in-out',
-          isCollapsed ? 'left-16' : 'left-72'
+          'fixed bottom-0 left-0 right-0 bg-white border-t border-[#E1E6EF] px-4 sm:px-6 lg:px-8 py-3 sm:py-3.5 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 z-20 transition-all duration-300 ease-in-out',
+          isCollapsed ? 'lg:left-16' : 'lg:left-72'
         )}
       >
-        <div>
+        <div className="w-full sm:w-auto">
           <div className="text-xs font-bold text-[#16233D]">
             เลือกแล้ว <span className="text-[#2E6FE0]">{selectedIds.size}</span> จาก{' '}
             <span>{currentCount}</span> คน
           </div>
-          <p className="text-[11px] text-[#5B6B85] mt-0.5">
+          <p className="text-[11px] text-[#5B6B85] mt-0.5 hidden sm:block">
             ติ๊กเฉพาะคนที่มาทำงานจริง แล้วส่งเข้า Namelist ได้เลย ไม่ต้องคีย์ซ้ำ
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 w-full sm:w-auto">
           {/* Export PDF Button */}
           <button
             type="button"
             onClick={handleExportPDF}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E5484D] bg-white border border-[#E1E6EF] hover:border-[#E5484D] hover:bg-[#FCE8E8]/30 px-4 py-2.5 rounded-xl transition-all shadow-sm"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[#E5484D] bg-white border border-[#E1E6EF] hover:border-[#E5484D] hover:bg-[#FCE8E8]/30 px-4 py-2.5 rounded-xl transition-all shadow-sm"
           >
             <FileDown className="w-4 h-4" />
             Export PDF
@@ -592,7 +592,7 @@ export function PlanRosterClient({ session, planId }: PlanRosterClientProps) {
             type="button"
             onClick={handleSendNamelist}
             disabled={selectedIds.size === 0 || sendingNamelist}
-            className="inline-flex items-center gap-1.5 bg-[#2E6FE0] hover:bg-[#2558B8] text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-sm hover:shadow transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 bg-[#2E6FE0] hover:bg-[#2558B8] text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-sm hover:shadow transition-all disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {sendingNamelist ? (
               <Loader2 className="w-4 h-4 animate-spin" />

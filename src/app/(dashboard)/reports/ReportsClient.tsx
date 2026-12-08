@@ -385,7 +385,7 @@ export function ReportsClient({
         subtitle="ตรวจใบลงเวลากับรายชื่อรายแผนก/รายกะ แล้วส่งออก Excel ให้ฝ่ายค่าจ้าง"
       />
 
-      <div className="flex-1 overflow-y-auto px-6 sm:px-8 pt-2 pb-12">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-2 pb-12">
         {/* Toast Alert */}
         {toast && (
           <div
@@ -436,7 +436,7 @@ export function ReportsClient({
             </div>
 
             {/* กลาง: แถบสถานะความคืบหน้าการตรวจใบ (ตรวจแล้ว X / Y ใบ | เหลือรอตรวจ Z ใบ) */}
-            <div className="flex flex-col gap-2 min-w-[260px] max-w-[340px]">
+            <div className="flex flex-col gap-2 w-full lg:min-w-[260px] lg:max-w-[340px]">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-[#16233D]">
                   ตรวจแล้ว{' '}
@@ -456,13 +456,13 @@ export function ReportsClient({
             </div>
 
             {/* ขวา: ปุ่ม Export PPO ไปค่าจ้าง */}
-            <div className="flex items-center self-end lg:self-center">
+            <div className="flex items-center w-full lg:w-auto lg:self-center">
               <button
                 type="button"
                 onClick={handleExportPPO}
                 disabled={selectedSheetIds.size === 0 || exporting}
                 className={cn(
-                  'h-11 px-5 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-2 select-none whitespace-nowrap',
+                  'w-full lg:w-auto h-11 px-5 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-2 select-none whitespace-nowrap',
                   selectedSheetIds.size === 0 || exporting
                     ? 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed'
                     : 'bg-[#2E6FE0] hover:bg-[#2558B8] active:bg-[#1D4ED8] text-white cursor-pointer'
@@ -516,7 +516,7 @@ export function ReportsClient({
               </div>
 
               {/* รายการการ์ดใบแยกแผนก/กะ */}
-              <div className="p-3 space-y-2.5 max-h-[620px] overflow-y-auto">
+              <div className="p-3 space-y-2.5 max-h-[300px] lg:max-h-[620px] overflow-y-auto">
                 {sheets.map((sheet) => {
                   const isVerified = verifiedSheetIds.has(sheet.id)
                   const isChecked = selectedSheetIds.has(sheet.id)

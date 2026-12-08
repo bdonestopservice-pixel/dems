@@ -581,8 +581,8 @@ export function EmployeeForm({ initialData, mode, session: propSession }: Employ
 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-2xl font-bold text-[#16233D] tracking-tight">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <h1 className="text-xl sm:text-2xl font-bold text-[#16233D] tracking-tight">
                 {mode === 'create'
                   ? 'เพิ่มพนักงานใหม่'
                   : `${formData.first_name || initialData?.first_name || ''} ${formData.last_name || initialData?.last_name || ''}`}
@@ -604,7 +604,7 @@ export function EmployeeForm({ initialData, mode, session: propSession }: Employ
 
           {session && (
             <div
-              className="w-9 h-9 rounded-full bg-[#2E6FE0] text-white flex items-center justify-center text-xs font-bold shadow-sm"
+              className="hidden lg:flex w-9 h-9 rounded-full bg-[#2E6FE0] text-white items-center justify-center text-xs font-bold shadow-sm"
               title={`${session.name} (${session.role})`}
             >
               {getInitials(session.name)}

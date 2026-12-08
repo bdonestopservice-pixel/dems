@@ -27,7 +27,7 @@ export default async function UserManagementPage() {
             : 'สร้างและจัดการบัญชี Admin ตามคลังสินค้าที่คุณมีสิทธิ์เข้าถึง'
         }
       />
-      <div className="flex-1 px-8 pb-8">
+      <div className="flex-1 px-4 sm:px-6 lg:px-8 pb-8">
         <UserManagementClient initialSession={session} />
       </div>
     </div>

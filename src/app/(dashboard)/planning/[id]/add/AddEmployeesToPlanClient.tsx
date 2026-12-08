@@ -298,7 +298,7 @@ export function AddEmployeesToPlanClient({ session, planId }: AddEmployeesToPlan
     <>
       <Topbar session={session} title="จัดแพลนพนักงาน" subtitle="วางแผนจำนวนคนที่ต้องการแต่ละวัน" />
 
-      <div className="flex-1 overflow-y-auto px-8 pb-24">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pb-36 sm:pb-24">
         {/* Navigation Breadcrumb */}
         <div className="mb-4">
           <Link
@@ -540,8 +540,8 @@ export function AddEmployeesToPlanClient({ session, planId }: AddEmployeesToPlan
       {/* Fixed Bottom Action Bar matching Mockup */}
       <div
         className={cn(
-          'fixed bottom-0 right-0 bg-white border-t border-[#E1E6EF] px-8 py-3.5 shadow-lg flex items-center justify-between z-20 transition-all duration-300 ease-in-out',
-          isCollapsed ? 'left-16' : 'left-72'
+          'fixed bottom-0 left-0 right-0 bg-white border-t border-[#E1E6EF] px-4 sm:px-6 lg:px-8 py-3 sm:py-3.5 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 z-20 transition-all duration-300 ease-in-out',
+          isCollapsed ? 'lg:left-16' : 'lg:left-72'
         )}
       >
         <div className="text-xs font-medium text-[#5B6B85]">
@@ -578,7 +578,7 @@ export function AddEmployeesToPlanClient({ session, planId }: AddEmployeesToPlan
             countAfterAdding > MAX_PLAN_EMPLOYEES ||
             submitting
           }
-          className="inline-flex items-center gap-2 bg-[#2E6FE0] hover:bg-[#2558B8] text-white text-xs font-bold px-6 py-2.5 rounded-xl shadow-sm hover:shadow transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-[#2E6FE0] hover:bg-[#2558B8] text-white text-xs font-bold px-6 py-2.5 rounded-xl shadow-sm hover:shadow transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
         >
           {submitting ? (
             <Loader2 className="w-4 h-4 animate-spin" />

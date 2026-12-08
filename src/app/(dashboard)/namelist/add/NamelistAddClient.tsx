@@ -267,7 +267,7 @@ export function NamelistAddClient({ session, initialDate, initialWarehouse }: Na
     <>
       <Topbar session={session} title="Namelist (Add)" subtitle="เพิ่มพนักงานเข้า Namelist ด้วยตนเอง" />
 
-      <div className="flex-1 overflow-y-auto px-8 pb-10">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pb-10">
         <div className="mb-4">
           <Link
             href={backHref}
@@ -279,7 +279,7 @@ export function NamelistAddClient({ session, initialDate, initialWarehouse }: Na
         </div>
 
         {/* ค่าที่ใช้กับพนักงานทุกคนที่เลือก */}
-        <div className="bg-white rounded-2xl border border-[#E1E6EF] shadow-sm px-6 py-4 mb-4">
+        <div className="bg-white rounded-2xl border border-[#E1E6EF] shadow-sm px-4 sm:px-6 py-4 mb-4">
           <div className="flex flex-col lg:flex-row lg:items-end gap-4">
             <div>
               <label className="block text-[11px] font-bold text-[#5B6B85] mb-1.5">วันที่</label>

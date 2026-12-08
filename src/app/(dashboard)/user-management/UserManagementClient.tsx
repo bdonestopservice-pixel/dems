@@ -87,7 +87,7 @@ export function UserManagementClient({ initialSession }: UserManagementClientPro
   return (
     <>
       {/* Toolbar */}
-      <div className="flex items-center gap-3 mb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 mb-5">
         {/* Search */}
         <div className="relative flex-1">
           <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9AA5B8]" />
@@ -100,43 +100,45 @@ export function UserManagementClient({ initialSession }: UserManagementClientPro
           />
         </div>
 
-        {/* Role filter — แสดงเฉพาะ Super Admin เท่านั้น */}
-        {isSuperAdmin && (
-          <div className="relative">
-            <button
-              onClick={() => setShowRoleDropdown(!showRoleDropdown)}
-              className="btn-secondary gap-2 min-w-[120px] justify-between"
-            >
-              {roleOptions.find((r) => r.value === roleFilter)?.label || 'ทุก Role'}
-              <ChevronDown size={14} />
-            </button>
-            {showRoleDropdown && (
-              <div className="absolute top-full mt-1 right-0 bg-white border border-gray-200 rounded-lg shadow-lg z-20 min-w-[140px] py-1">
-                {roleOptions.map((opt) => (
-                  <button
-                    key={opt.value}
-                    onClick={() => {
-                      setRoleFilter(opt.value)
-                      setShowRoleDropdown(false)
-                    }}
-                    className={cn(
-                      'w-full text-left px-3 py-2 text-sm hover:bg-gray-50 transition-colors',
-                      roleFilter === opt.value && 'text-blue-600 font-medium bg-blue-50'
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        <div className="flex items-center gap-2.5">
+          {/* Role filter — แสดงเฉพาะ Super Admin เท่านั้น */}
+          {isSuperAdmin && (
+            <div className="relative flex-1 sm:flex-none">
+              <button
+                onClick={() => setShowRoleDropdown(!showRoleDropdown)}
+                className="btn-secondary gap-2 w-full sm:w-auto sm:min-w-[120px] justify-between"
+              >
+                {roleOptions.find((r) => r.value === roleFilter)?.label || 'ทุก Role'}
+                <ChevronDown size={14} />
+              </button>
+              {showRoleDropdown && (
+                <div className="absolute top-full mt-1 left-0 sm:left-auto sm:right-0 bg-white border border-gray-200 rounded-lg shadow-lg z-20 min-w-[140px] py-1">
+                  {roleOptions.map((opt) => (
+                    <button
+                      key={opt.value}
+                      onClick={() => {
+                        setRoleFilter(opt.value)
+                        setShowRoleDropdown(false)
+                      }}
+                      className={cn(
+                        'w-full text-left px-3 py-2 text-sm hover:bg-gray-50 transition-colors',
+                        roleFilter === opt.value && 'text-blue-600 font-medium bg-blue-50'
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
-        {/* Add user */}
-        <button onClick={() => setShowAddModal(true)} className="btn-primary">
-          <Plus size={16} />
-          {isSuperAdmin ? 'เพิ่มผู้ใช้งานใหม่' : 'เพิ่ม Admin ใหม่'}
-        </button>
+          {/* Add user */}
+          <button onClick={() => setShowAddModal(true)} className="btn-primary flex-1 sm:flex-none whitespace-nowrap">
+            <Plus size={16} />
+            {isSuperAdmin ? 'เพิ่มผู้ใช้งานใหม่' : 'เพิ่ม Admin ใหม่'}
+          </button>
+        </div>
       </div>
 
       {/* Table */}

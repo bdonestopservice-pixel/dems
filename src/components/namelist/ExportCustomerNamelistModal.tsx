@@ -221,7 +221,7 @@ export function ExportCustomerNamelistModal({
   return (
     <div
       ref={popoverRef}
-      className="absolute right-0 top-full mt-2 w-[340px] sm:w-[380px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-[#E1E6EF] p-5 z-50 text-left select-none animate-in fade-in zoom-in-95 duration-150"
+      className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-[340px] sm:w-[380px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-[#E1E6EF] p-4 sm:p-5 z-50 text-left select-none animate-in fade-in zoom-in-95 duration-150"
     >
       {/* Header */}
       <div className="flex items-center justify-between mb-4">

@@ -17,12 +17,12 @@ const roleLabel: Record<string, string> = {
 
 export function Topbar({ session, title, subtitle }: TopbarProps) {
   return (
-    <header className="px-8 pt-7 pb-4 flex items-center justify-between flex-shrink-0">
-      <div>
-        <h1 className="text-2xl font-bold text-[#16233D] tracking-tight">{title}</h1>
-        {subtitle && <p className="text-xs text-[#5B6B85] mt-1">{subtitle}</p>}
+    <header className="px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-7 pb-3 sm:pb-4 flex items-center justify-between gap-3 flex-shrink-0">
+      <div className="min-w-0">
+        <h1 className="text-xl sm:text-2xl font-bold text-[#16233D] tracking-tight truncate">{title}</h1>
+        {subtitle && <p className="text-xs text-[#5B6B85] mt-0.5 sm:mt-1">{subtitle}</p>}
       </div>
-      <div className="flex items-center gap-3">
+      <div className="hidden lg:flex items-center gap-3 flex-shrink-0">
         {session?.role && (
           <span className="text-xs font-semibold px-3.5 py-1.5 rounded-full bg-[#EEF3FC] text-[#2558B8]">
             {roleLabel[session.role] || session.role}

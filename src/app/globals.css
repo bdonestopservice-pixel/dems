@@ -136,7 +136,7 @@
   }
 
   .card-section {
-    @apply bg-white rounded-2xl border border-[#E1E6EF] p-6 shadow-sm;
+    @apply bg-white rounded-2xl border border-[#E1E6EF] p-4 sm:p-6 shadow-sm;
   }
 
   /* Badges */
@@ -163,6 +163,7 @@
   /* Table */
   .table-container {
     @apply w-full overflow-x-auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .table {
@@ -170,11 +171,11 @@
   }
 
   .table th {
-    @apply px-5 py-3.5 text-xs font-medium text-[#5B6B85] border-b border-[#E1E6EF];
+    @apply px-3 sm:px-5 py-3 sm:py-3.5 text-xs font-medium text-[#5B6B85] border-b border-[#E1E6EF];
   }
 
   .table td {
-    @apply px-5 py-4 text-sm text-[#16233D] border-b border-[#E1E6EF];
+    @apply px-3 sm:px-5 py-3 sm:py-4 text-sm text-[#16233D] border-b border-[#E1E6EF];
   }
 
   .table tr:last-child td {

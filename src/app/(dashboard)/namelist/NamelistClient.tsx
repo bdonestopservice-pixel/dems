@@ -342,7 +342,7 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
     <>
       <Topbar session={session} title="Namelist" subtitle="รายชื่อพนักงานที่ลงบันทึกไว้ในแต่ละวัน" />
 
-      <div className="flex-1 overflow-y-auto px-8 pt-2 pb-10">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-2 pb-10">
         {/* Filter bar */}
         <div className="flex flex-col lg:flex-row lg:items-center gap-3 mb-4">
           <DateInput
@@ -400,38 +400,40 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
             />
           </div>
 
-          {/* ปุ่ม Export Namelist ลูกค้า (พร้อมตัวเลือกแผนกและกะก่อน Export) */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowExportModal((prev) => !prev)}
-              className="inline-flex items-center justify-center gap-1.5 bg-white hover:bg-[#F8FAFC] text-[#16233D] border border-[#E1E6EF] hover:border-[#CBD5E1] text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition-all whitespace-nowrap cursor-pointer"
-              title="Export Namelist สำหรับส่งลูกค้า (Excel)"
+          {/* ปุ่ม Export & เพิ่มพนักงาน */}
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 flex-shrink-0">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowExportModal((prev) => !prev)}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 bg-white hover:bg-[#F8FAFC] text-[#16233D] border border-[#E1E6EF] hover:border-[#CBD5E1] text-xs font-semibold px-3 sm:px-4 py-2.5 rounded-xl shadow-sm transition-all whitespace-nowrap cursor-pointer"
+                title="Export Namelist สำหรับส่งลูกค้า (Excel)"
+              >
+                <Download className="w-4 h-4 text-[#5B6B85] flex-shrink-0" />
+                <span className="truncate">Export ลูกค้า</span>
+              </button>
+
+              <ExportCustomerNamelistModal
+                isOpen={showExportModal}
+                onClose={() => setShowExportModal(false)}
+                date={date}
+                warehouse={warehouse}
+                initialDepartment={selectedDept}
+              />
+            </div>
+
+            <Link
+              href={`/namelist/add?${backQuery}`}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 bg-[#2E6FE0] hover:bg-[#2558B8] text-white text-xs font-semibold px-3 sm:px-4 py-2.5 rounded-xl shadow-sm transition-all whitespace-nowrap"
             >
-              <Download className="w-4 h-4 text-[#5B6B85]" />
-              <span>Export Namelist ลูกค้า</span>
-            </button>
-
-            <ExportCustomerNamelistModal
-              isOpen={showExportModal}
-              onClose={() => setShowExportModal(false)}
-              date={date}
-              warehouse={warehouse}
-              initialDepartment={selectedDept}
-            />
+              <Plus className="w-4 h-4 flex-shrink-0" />
+              เพิ่มพนักงาน
+            </Link>
           </div>
-
-          <Link
-            href={`/namelist/add?${backQuery}`}
-            className="inline-flex items-center justify-center gap-1.5 bg-[#2E6FE0] hover:bg-[#2558B8] text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition-all whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            เพิ่มพนักงาน
-          </Link>
         </div>
 
         {/* Department / Category Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-2 mb-4">
+        <div className="flex items-center gap-2 mb-4 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
           {/* Tab: ทั้งหมด */}
           <button
             type="button"
@@ -440,7 +442,7 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
               setPage(1)
             }}
             className={cn(
-              'h-9 inline-flex items-center gap-2 px-3.5 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer select-none',
+              'h-9 flex-shrink-0 inline-flex items-center gap-2 px-3.5 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer select-none',
               selectedDept === null
                 ? 'bg-[#2E6FE0] text-white shadow-2xs border border-[#2558B8]'
                 : 'bg-white hover:bg-[#F8FAFC] text-[#5B6B85] hover:text-[#16233D] border border-[#E1E6EF] hover:border-[#CBD5E1] shadow-2xs'
@@ -471,7 +473,7 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
                   setPage(1)
                 }}
                 className={cn(
-                  'h-9 inline-flex items-center gap-2 px-3.5 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer select-none',
+                  'h-9 flex-shrink-0 inline-flex items-center gap-2 px-3.5 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer select-none',
                   isSelected
                     ? 'bg-[#2E6FE0] text-white shadow-2xs border border-[#2558B8]'
                     : 'bg-white hover:bg-[#F8FAFC] text-[#5B6B85] hover:text-[#16233D] border border-[#E1E6EF] hover:border-[#CBD5E1] shadow-2xs'
@@ -661,7 +663,7 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
               </div>
 
               {/* Pagination footer (เหมือนในภาพ) */}
-              <div className="px-6 py-3.5 border-t border-[#E1E6EF] flex flex-wrap items-center justify-between gap-3 bg-white text-xs text-[#5B6B85]">
+              <div className="px-4 sm:px-6 py-3.5 border-t border-[#E1E6EF] flex flex-wrap items-center justify-between gap-3 bg-white text-xs text-[#5B6B85]">
                 <div>
                   แสดง {fromRecord}–{toRecord} จาก {totalFiltered} คน
                 </div>

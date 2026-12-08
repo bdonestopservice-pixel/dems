@@ -303,17 +303,17 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
   }, [totalPages, page])
 
   return (
-    <div className="flex flex-col h-full bg-[#F4F6FA] px-8 pt-7 pb-6">
+    <div className="flex flex-col h-full bg-[#F4F6FA] px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-7 pb-6">
       {/* Page Header */}
-      <div className="flex items-center justify-between mb-5 flex-shrink-0">
-        <div>
-          <h1 className="text-2xl font-bold text-[#16233D] tracking-tight">ข้อมูลพนักงาน</h1>
-          <p className="text-xs text-[#5B6B85] mt-1">
+      <div className="flex items-center justify-between mb-4 sm:mb-5 flex-shrink-0">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-[#16233D] tracking-tight">ข้อมูลพนักงาน</h1>
+          <p className="text-xs text-[#5B6B85] mt-0.5 sm:mt-1">
             ค้นหาและจัดการข้อมูลพนักงานทั้งหมด · {total.toLocaleString('th-TH')} รายชื่อ
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="hidden lg:flex items-center gap-3">
           <button
             type="button"
             className="w-9 h-9 rounded-full bg-white border border-[#E1E6EF] flex items-center justify-center text-[#5B6B85] hover:bg-[#F4F6FA] hover:text-[#16233D] transition-colors shadow-2xs relative"
@@ -353,9 +353,9 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
       {/* Main Card Container */}
       <div className="bg-white rounded-2xl border border-[#E1E6EF] shadow-sm flex flex-col flex-1 overflow-hidden">
         {/* Toolbar Row 1: Search and Action Buttons */}
-        <div className="p-4 border-b border-[#E1E6EF] flex flex-wrap items-center justify-between gap-3 bg-white">
+        <div className="p-3 sm:p-4 border-b border-[#E1E6EF] flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white">
           {/* Left: Search input */}
-          <div className="relative flex-1 min-w-[280px]">
+          <div className="relative w-full lg:flex-1 lg:min-w-[240px]">
             <Search
               size={15}
               className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9AA5B8]"
@@ -370,7 +370,7 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
           </div>
 
           {/* Right actions: Export and Add Buttons */}
-          <div className="flex items-center gap-2.5 flex-shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 flex-shrink-0">
             {/* Export ทะเบียนลูกค้า (Excel 13 คอลัมน์ เหมือนโมดูลรายงาน) */}
             <button
               type="button"
@@ -434,7 +434,7 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
             {/* + เพิ่มพนักงานใหม่ */}
             <Link
               href="/employees/new"
-              className="h-10 inline-flex items-center justify-center gap-1.5 px-4 text-xs font-semibold rounded-xl bg-[#2E6FE0] hover:bg-[#2558B8] text-white transition-all shadow-xs whitespace-nowrap"
+              className="h-10 flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 text-xs font-semibold rounded-xl bg-[#2E6FE0] hover:bg-[#2558B8] text-white transition-all shadow-xs whitespace-nowrap"
             >
               <Plus size={15} />
               <span>เพิ่มพนักงานใหม่</span>

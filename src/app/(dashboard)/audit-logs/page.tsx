@@ -17,7 +17,7 @@ export default async function AuditLogsPage() {
         title="ประวัติการใช้งานระบบ"
         subtitle="ตรวจสอบประวัติการเข้าใช้งาน แก้ไข ลบ และส่งออกข้อมูลรายบุคคลย้อนหลังครบทุกเมนู"
       />
-      <div className="flex-1 px-8 pb-8">
+      <div className="flex-1 px-4 sm:px-6 lg:px-8 pb-8">
         <AuditLogsClient />
       </div>
     </div>

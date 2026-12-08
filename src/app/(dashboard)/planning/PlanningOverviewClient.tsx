@@ -222,7 +222,7 @@ export function PlanningOverviewClient({
         subtitle="วางแผนจำนวนคนที่ต้องการ แยกตามวันที่ กะ และแผนก แล้วเพิ่มพนักงานให้ครบตามแพลน"
       />
 
-      <div className="flex-1 overflow-y-auto px-8 pt-2 pb-10">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-2 pb-10">
         {/* Filter & Action Bar */}
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 mb-6">
           {/* Left filters */}
@@ -262,7 +262,7 @@ export function PlanningOverviewClient({
             </div>
 
             {/* Department search */}
-            <div className="relative flex-1 min-w-[130px] max-w-[240px]">
+            <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[130px] sm:max-w-[240px]">
               <Search className="w-4 h-4 text-[#9AA5B8] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -303,8 +303,8 @@ export function PlanningOverviewClient({
           </div>
 
           {/* Right Summary Stats & Create Button */}
-          <div className="flex items-center gap-2.5 self-end xl:self-auto flex-shrink-0">
-            <div className="text-xs text-[#5B6B85] font-medium hidden sm:flex items-center min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F8FAFC] border border-[#E1E6EF] whitespace-nowrap">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between sm:justify-end gap-2.5 w-full xl:w-auto flex-shrink-0">
+            <div className="text-xs text-[#5B6B85] font-medium flex flex-wrap items-center justify-center sm:justify-start min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F8FAFC] border border-[#E1E6EF] sm:whitespace-nowrap">
               {loading && stats.total_plans === 0 ? (
                 <div className="h-3.5 bg-gray-200/80 rounded w-44 animate-pulse" />
               ) : (
@@ -321,7 +321,7 @@ export function PlanningOverviewClient({
 
             <Link
               href="/planning/new"
-              className="bg-[#2E6FE0] hover:bg-[#2558B8] text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm hover:shadow transition-all flex items-center gap-1.5 whitespace-nowrap"
+              className="bg-[#2E6FE0] hover:bg-[#2558B8] text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm hover:shadow transition-all flex items-center justify-center gap-1.5 whitespace-nowrap w-full sm:w-auto"
             >
               <Plus className="w-4 h-4" />
               สร้างแพลนใหม่

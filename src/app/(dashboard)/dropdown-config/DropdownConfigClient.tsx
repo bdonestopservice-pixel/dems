@@ -150,9 +150,9 @@ export function DropdownConfigClient({ session }: Props) {
   return (
     <div className="flex-1 flex flex-col min-w-0">
       {/* ── Topbar ─────────────────────────────────────── */}
-      <header className="px-8 pt-7 pb-4 flex items-center justify-between flex-shrink-0">
-        <div>
-          <h1 className="text-2xl font-bold text-[#16233D] tracking-tight">
+      <header className="px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-7 pb-3 sm:pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 flex-shrink-0">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-[#16233D] tracking-tight">
             จัดการข้อมูล Dropdown
             {selectedCategory === 'banks' && <span> - ธนาคาร</span>}
             {selectedCategory === 'warehouses' && <span> - คลัง</span>}
@@ -262,7 +262,7 @@ export function DropdownConfigClient({ session }: Props) {
           {/* Avatar */}
           <div
             className={cn(
-              'w-9 h-9 rounded-full flex items-center justify-center text-white text-xs font-bold shadow-sm',
+              'hidden lg:flex w-9 h-9 rounded-full items-center justify-center text-white text-xs font-bold shadow-sm',
               session.role === 'super_admin' ? 'bg-[#7C3AED]' : 'bg-[#2E6FE0]'
             )}
           >
@@ -272,9 +272,9 @@ export function DropdownConfigClient({ session }: Props) {
       </header>
 
       {/* ── Body ────────────────────────────────────────── */}
-      <div className="flex flex-1 gap-0 px-8 pb-8 min-h-0">
+      <div className="flex flex-col lg:flex-row flex-1 gap-4 lg:gap-5 px-4 sm:px-6 lg:px-8 pb-8 min-h-0">
         {/* Left panel: Category list */}
-        <div className="w-64 flex-shrink-0 mr-5">
+        <div className="w-full lg:w-64 flex-shrink-0">
           <div className="bg-white border border-[#E1E6EF] rounded-2xl overflow-hidden">
             {CATEGORIES.map((cat) => {
               const Icon = cat.icon
