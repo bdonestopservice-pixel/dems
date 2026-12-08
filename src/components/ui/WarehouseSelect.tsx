@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState, useRef, useEffect, useMemo } from 'react'
-import { ChevronDown, Check } from 'lucide-react'
+import { ChevronDown, Check, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export interface WarehouseOption {
@@ -85,14 +85,14 @@ export function WarehouseSelect({
   }, [isOpen])
 
   return (
-    <div ref={containerRef} className="relative inline-block text-left" title={title}>
+    <div ref={containerRef} className="relative w-full sm:w-auto sm:inline-block text-left" title={title}>
       {/* Trigger Button */}
       <button
         type="button"
         disabled={disabled}
         onClick={() => !disabled && setIsOpen(!isOpen)}
         className={cn(
-          'relative inline-flex items-center justify-between gap-2.5 bg-white border text-xs font-medium rounded-xl px-3.5 py-2.5 shadow-2xs transition-all cursor-pointer select-none min-w-[125px]',
+          'relative w-full sm:w-auto inline-flex items-center justify-between gap-2 bg-white border text-sm sm:text-xs font-medium rounded-xl px-3.5 py-2.5 min-h-[40px] sm:min-h-0 shadow-2xs transition-all cursor-pointer select-none sm:min-w-[125px]',
           isOpen
             ? 'border-[#2E6FE0] ring-2 ring-[#2E6FE0]/20 text-[#16233D]'
             : 'border-[#E1E6EF] text-[#16233D] hover:border-[#CBD5E1] hover:bg-[#FAFBFC]',
@@ -102,7 +102,7 @@ export function WarehouseSelect({
       >
         <span className="truncate">{selectedLabel}</span>
         <ChevronDown
-          size={14}
+          size={15}
           className={cn(
             'text-[#5B6B85] transition-transform duration-200 flex-shrink-0',
             isOpen && 'rotate-180 text-[#2E6FE0]'
@@ -110,36 +110,86 @@ export function WarehouseSelect({
         />
       </button>
 
-      {/* Custom Dropdown Menu */}
+      {/* Desktop Floating Dropdown Menu */}
       {isOpen && (
-        <div className="absolute left-0 top-full mt-1.5 min-w-full w-max max-w-[260px] bg-white rounded-xl border border-[#E1E6EF] shadow-lg py-1 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
-          <div className="max-h-60 overflow-y-auto divide-y divide-[#F4F6FA]">
-            {options.map((opt) => {
-              const isSelected = value === opt.id || (!value && opt.id === 'all')
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    onChange(opt.id)
-                    setIsOpen(false)
-                  }}
-                  className={cn(
-                    'w-full flex items-center justify-between px-3.5 py-2 text-xs transition-colors text-left cursor-pointer select-none',
-                    isSelected
-                      ? 'bg-[#EEF3FC] text-[#2E6FE0] font-semibold'
-                      : 'text-[#16233D] hover:bg-[#F4F6FA] font-medium'
-                  )}
-                >
-                  <span className="truncate">{opt.label}</span>
-                  {isSelected && (
-                    <Check size={14} className="text-[#2E6FE0] flex-shrink-0 ml-2" />
-                  )}
-                </button>
-              )
-            })}
+        <>
+          <div className="hidden sm:block absolute left-0 top-full mt-1.5 min-w-full w-max max-w-[260px] bg-white rounded-xl border border-[#E1E6EF] shadow-lg py-1 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+            <div className="max-h-60 overflow-y-auto divide-y divide-[#F4F6FA]">
+              {options.map((opt) => {
+                const isSelected = value === opt.id || (!value && opt.id === 'all')
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      onChange(opt.id)
+                      setIsOpen(false)
+                    }}
+                    className={cn(
+                      'w-full flex items-center justify-between px-3.5 py-2 text-xs transition-colors text-left cursor-pointer select-none',
+                      isSelected
+                        ? 'bg-[#EEF3FC] text-[#2E6FE0] font-semibold'
+                        : 'text-[#16233D] hover:bg-[#F4F6FA] font-medium'
+                    )}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                    {isSelected && (
+                      <Check size={14} className="text-[#2E6FE0] flex-shrink-0 ml-2" />
+                    )}
+                  </button>
+                )
+              })}
+            </div>
           </div>
-        </div>
+
+          {/* Mobile Bottom Sheet */}
+          <div
+            className="sm:hidden fixed inset-0 bg-[#16233D]/40 backdrop-blur-[1px] z-50"
+            onClick={() => setIsOpen(false)}
+          />
+          <div className="sm:hidden fixed inset-x-0 bottom-0 z-50 bg-white rounded-t-2xl shadow-2xl border-t border-[#E1E6EF] max-h-[75vh] flex flex-col">
+            <div className="flex justify-center pt-2.5 pb-1">
+              <div className="w-10 h-1 rounded-full bg-[#CBD5E1]" />
+            </div>
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-[#E1E6EF]">
+              <span className="text-sm font-bold text-[#16233D]">{title}</span>
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                className="p-1.5 rounded-lg text-[#5B6B85] hover:bg-[#F4F6FA]"
+                aria-label="ปิด"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="overflow-y-auto divide-y divide-[#F4F6FA] pb-6">
+              {options.map((opt) => {
+                const isSelected = value === opt.id || (!value && opt.id === 'all')
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      onChange(opt.id)
+                      setIsOpen(false)
+                    }}
+                    className={cn(
+                      'w-full flex items-center justify-between px-4 py-3.5 text-sm transition-colors text-left select-none',
+                      isSelected
+                        ? 'bg-[#EEF3FC] text-[#2E6FE0] font-semibold'
+                        : 'text-[#16233D] active:bg-[#F4F6FA] font-medium'
+                    )}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                    {isSelected && (
+                      <Check size={18} className="text-[#2E6FE0] flex-shrink-0 ml-3" />
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </>
       )}
     </div>
   )

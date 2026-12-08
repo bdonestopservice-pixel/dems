@@ -365,7 +365,7 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="ค้นหาชื่อ, รหัสพนักงาน (PO) หรือเลขบัตรประชาชน"
-              className="w-full h-10 pl-10 pr-4 text-xs rounded-xl border border-[#E1E6EF] bg-[#FAFBFC] focus:bg-white text-[#16233D] placeholder-[#9AA5B8] focus:outline-none focus:ring-2 focus:ring-[#2E6FE0] shadow-2xs transition-all"
+              className="w-full h-10 pl-10 pr-4 text-sm sm:text-xs rounded-xl border border-[#E1E6EF] bg-[#FAFBFC] focus:bg-white text-[#16233D] placeholder-[#9AA5B8] focus:outline-none focus:ring-2 focus:ring-[#2E6FE0] shadow-2xs transition-all"
             />
           </div>
 
@@ -443,9 +443,9 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
         </div>
 
         {/* Toolbar Row 2: Filters under search input */}
-        <div className="px-4 py-2.5 bg-[#FAFBFC] border-b border-[#E1E6EF] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="text-xs font-semibold text-[#5B6B85]">ตัวกรอง:</span>
+        <div className="px-3 sm:px-4 py-2.5 bg-[#FAFBFC] border-b border-[#E1E6EF] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+            <span className="hidden sm:inline text-xs font-semibold text-[#5B6B85]">ตัวกรอง:</span>
 
             {/* Warehouse Filter */}
             <WarehouseSelect
@@ -460,7 +460,7 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
             />
 
             {/* Start Date Filter */}
-            <div className="w-[165px]">
+            <div className="w-full sm:w-[165px]">
               <DateInput
                 value={startDate}
                 onChange={(val) => {
@@ -468,6 +468,7 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
                   setPage(1)
                 }}
                 clearable={true}
+                className="w-full"
                 placeholder="วันที่เริ่มงาน"
                 title="กรองตามวันที่เริ่มงาน (วัน/เดือน/ปี)"
               />
@@ -519,7 +520,115 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
               </p>
             </div>
           ) : (
-            <table className="w-full border-collapse text-left text-xs">
+            <>
+              {/* Mobile Card View (< md) */}
+              <div className="md:hidden divide-y divide-[#E1E6EF]">
+                {/* Select All Row */}
+                <div className="px-3.5 py-2.5 bg-[#FAFBFC] flex items-center justify-between text-xs text-[#5B6B85]">
+                  <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isAllCurrentSelected}
+                      onChange={handleToggleSelectAll}
+                      className="rounded border-[#C6DCFD] text-[#2E6FE0] focus:ring-[#2E6FE0] w-4 h-4"
+                    />
+                    <span>เลือกทั้งหมดในหน้านี้</span>
+                  </label>
+                  {selectedIds.size > 0 && (
+                    <span className="font-bold text-[#2E6FE0]">เลือกแล้ว {selectedIds.size} คน</span>
+                  )}
+                </div>
+
+                {employees.map((emp) => {
+                  const isChecked = selectedIds.has(emp.id)
+                  const fullName = `${emp.first_name} ${emp.last_name}`
+                  const isBlacklisted = !!emp.is_blacklisted
+                  return (
+                    <div
+                      key={emp.id}
+                      className={cn(
+                        'p-3.5 transition-colors',
+                        isBlacklisted
+                          ? 'bg-[#FEF2F2] border-l-4 border-l-[#E5484D]'
+                          : isChecked
+                          ? 'bg-[#EEF3FC]/40'
+                          : 'bg-white'
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => handleToggleSelectRow(emp)}
+                            className="mt-1 rounded border-[#C6DCFD] text-[#2E6FE0] focus:ring-[#2E6FE0] w-4 h-4 flex-shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={cn('text-sm font-bold', isBlacklisted ? 'text-[#B91C1C]' : 'text-[#16233D]')}>
+                                {fullName}
+                              </span>
+                              {isBlacklisted && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FCE8E8] text-[#E5484D] border border-[#F8D3D4]">
+                                  <Ban size={10} className="stroke-[2.5]" />
+                                  แบล็กลิสต์
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-mono font-medium text-[#5B6B85] mt-0.5">
+                              {emp.po_id || '-'} · {emp.warehouse || emp.warehouse_name || '-'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                          <Link
+                            href={`/employees/${emp.id}`}
+                            className="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-[#E1E6EF] bg-white text-[#5B6B85] active:text-[#2558B8] active:bg-[#EEF3FC]"
+                            title="แก้ไขข้อมูลพนักงาน"
+                          >
+                            <Pencil size={15} />
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBlacklistTarget(emp)
+                              setIsBlacklistModalOpen(true)
+                            }}
+                            className={cn(
+                              'w-9 h-9 inline-flex items-center justify-center rounded-xl border transition-colors',
+                              isBlacklisted
+                                ? 'bg-[#FCE8E8] text-[#E5484D] border-[#F8D3D4]'
+                                : 'bg-white text-[#5B6B85] border-[#E1E6EF]'
+                            )}
+                            title={isBlacklisted ? 'จัดการสถานะแบล็กลิสต์' : 'ตั้งเป็นแบล็กลิสต์'}
+                          >
+                            <Ban size={15} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 pl-6.5 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[#5B6B85]">
+                        <div>
+                          <span className="text-[#9AA5B8]">เริ่มงาน: </span>
+                          <span className="text-[#16233D] font-medium">{formatThaiDate(emp.start_date)}</span>
+                        </div>
+                        <div>
+                          <span className="text-[#9AA5B8]">โทร: </span>
+                          <span className="text-[#16233D] font-medium">{emp.phone || '-'}</span>
+                        </div>
+                        <div className="col-span-2">
+                          <span className="text-[#9AA5B8]">บัตร ปชช.: </span>
+                          <span className="font-mono text-[#16233D]">{emp.id_card}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Desktop Table View (md+) */}
+              <table className="hidden md:table w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-[#E1E6EF] bg-white sticky top-0 z-10">
                   {/* Select All Checkbox */}
@@ -659,11 +768,12 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
                 })}
               </tbody>
             </table>
+            </>
           )}
         </div>
 
         {/* Footer: Pagination */}
-        <div className="px-6 py-3.5 border-t border-[#E1E6EF] flex flex-wrap items-center justify-between gap-3 bg-white text-xs text-[#5B6B85]">
+        <div className="px-4 sm:px-6 py-3.5 border-t border-[#E1E6EF] flex flex-wrap items-center justify-between gap-3 bg-white text-xs text-[#5B6B85]">
           <div>
             แสดง {fromRecord.toLocaleString('th-TH')}–{toRecord.toLocaleString('th-TH')} จาก{' '}
             {total.toLocaleString('th-TH')} รายการ

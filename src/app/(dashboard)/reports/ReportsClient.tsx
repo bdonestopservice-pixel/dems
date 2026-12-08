@@ -409,7 +409,7 @@ export function ReportsClient({
         <div className="bg-white rounded-2xl border border-[#E1E6EF] shadow-sm p-4 sm:p-5 mb-5">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             {/* ซ้าย: ตัวเลือกวันที่ และคลังสินค้า */}
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2.5 sm:gap-4 w-full lg:w-auto">
               <div className="flex flex-col gap-1.5">
                 <label className="text-[11px] font-bold text-[#5B6B85]">วันที่ทำงาน</label>
                 <DateInput
@@ -418,12 +418,13 @@ export function ReportsClient({
                     if (val) setDate(val)
                   }}
                   title="เลือกวันที่ (วัน/เดือน/ปี)"
+                  className="w-full sm:w-auto"
                 />
               </div>
 
               {/* ตัวเลือกคลัง (แสดงเมื่อมีสิทธิ์หลายคลัง หรือเป็น Super Admin) */}
               {(isSuperAdmin || warehouses.length > 1) && (
-                <div className="flex flex-col gap-1.5 min-w-[140px]">
+                <div className="flex flex-col gap-1.5 sm:min-w-[140px]">
                   <label className="text-[11px] font-bold text-[#5B6B85]">คลังสินค้า</label>
                   <WarehouseSelect
                     value={warehouse}

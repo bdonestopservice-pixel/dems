@@ -226,20 +226,21 @@ export function PlanningOverviewClient({
         {/* Filter & Action Bar */}
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 mb-6">
           {/* Left filters */}
-          <div className="flex flex-1 flex-wrap lg:flex-nowrap items-center gap-2 min-w-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-1 sm:flex-wrap lg:flex-nowrap items-center gap-2 min-w-0">
             {/* Date filter */}
-            <div className="flex-shrink-0">
+            <div className="w-full sm:w-auto sm:flex-shrink-0">
               <DateInput
                 value={selectedDate}
                 onChange={(val) => setSelectedDate(val)}
                 clearable={true}
                 placeholder="วว/ดด/ปปปป"
                 title="กรองตามวันที่ (วัน/เดือน/ปี)"
+                className="w-full sm:w-auto"
               />
             </div>
 
             {/* Warehouse filter */}
-            <div className="flex-shrink-0">
+            <div className="w-full sm:w-auto sm:flex-shrink-0">
               <WarehouseSelect
                 value={selectedWarehouse}
                 onChange={(val) => {
@@ -252,7 +253,7 @@ export function PlanningOverviewClient({
             </div>
 
             {/* Shift filter */}
-            <div className="flex-shrink-0">
+            <div className="col-span-2 sm:col-span-1 w-full sm:w-auto sm:flex-shrink-0">
               <ShiftSelect
                 value={selectedShift}
                 onChange={(val) => setSelectedShift(val)}
@@ -262,14 +263,14 @@ export function PlanningOverviewClient({
             </div>
 
             {/* Department search */}
-            <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[130px] sm:max-w-[240px]">
+            <div className="col-span-2 sm:col-span-1 relative w-full sm:w-auto sm:flex-1 sm:min-w-[130px] sm:max-w-[240px]">
               <Search className="w-4 h-4 text-[#9AA5B8] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="ค้นหาแผนก..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full bg-white border border-[#E1E6EF] text-[#16233D] placeholder-[#9AA5B8] text-xs rounded-xl pl-9 pr-8 py-2.5 focus:outline-none focus:ring-2 focus:ring-[#2E6FE0] shadow-2xs transition-all"
+                className="w-full bg-white border border-[#E1E6EF] text-[#16233D] placeholder-[#9AA5B8] text-sm sm:text-xs rounded-xl pl-9 pr-8 py-2.5 min-h-[40px] sm:min-h-0 focus:outline-none focus:ring-2 focus:ring-[#2E6FE0] shadow-2xs transition-all"
               />
               {searchTerm && (
                 <button
@@ -293,7 +294,7 @@ export function PlanningOverviewClient({
                   setSelectedShift('all')
                   setSearchTerm('')
                 }}
-                className="inline-flex items-center gap-1.5 text-xs text-[#5B6B85] hover:text-[#E5484D] bg-white hover:bg-[#FCE8E8] border border-[#E1E6EF] hover:border-[#F87171]/40 font-medium px-2.5 py-2.5 rounded-xl shadow-2xs transition-all whitespace-nowrap cursor-pointer select-none flex-shrink-0"
+                className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 text-xs text-[#5B6B85] hover:text-[#E5484D] bg-white hover:bg-[#FCE8E8] border border-[#E1E6EF] hover:border-[#F87171]/40 font-medium px-2.5 py-2.5 min-h-[40px] sm:min-h-0 rounded-xl shadow-2xs transition-all whitespace-nowrap cursor-pointer select-none flex-shrink-0"
                 title="ล้างค่าตัวกรองทั้งหมด"
               >
                 <RotateCcw className="w-3.5 h-3.5" />

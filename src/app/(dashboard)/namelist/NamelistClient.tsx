@@ -344,47 +344,52 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
 
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-2 pb-10">
         {/* Filter bar */}
-        <div className="flex flex-col lg:flex-row lg:items-center gap-3 mb-4">
-          <DateInput
-            value={date}
-            onChange={(val) => {
-              if (val) {
-                setDate(val)
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 lg:gap-3 mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:items-center gap-2 lg:gap-3">
+            <DateInput
+              value={date}
+              onChange={(val) => {
+                if (val) {
+                  setDate(val)
+                  setSelectedShift('all')
+                  setSelectedDept(null)
+                  setPage(1)
+                  updateUrlParams(val, warehouse)
+                }
+              }}
+              title="เลือกวันที่ (วัน/เดือน/ปี)"
+              className="w-full sm:w-auto"
+            />
+
+            <WarehouseSelect
+              value={warehouse}
+              onChange={(val) => {
+                setWarehouse(val)
                 setSelectedShift('all')
                 setSelectedDept(null)
                 setPage(1)
-                updateUrlParams(val, warehouse)
-              }
-            }}
-            title="เลือกวันที่ (วัน/เดือน/ปี)"
-          />
+                updateUrlParams(date, val)
+              }}
+              warehouses={warehouses}
+              showAllOption={isSuperAdmin || warehouses.length > 1}
+              allLabel="ทุกคลัง"
+            />
 
-          <WarehouseSelect
-            value={warehouse}
-            onChange={(val) => {
-              setWarehouse(val)
-              setSelectedShift('all')
-              setSelectedDept(null)
-              setPage(1)
-              updateUrlParams(date, val)
-            }}
-            warehouses={warehouses}
-            showAllOption={isSuperAdmin || warehouses.length > 1}
-            allLabel="ทุกคลัง"
-          />
-
-          <ShiftSelect
-            value={selectedShift}
-            onChange={(val) => {
-              setSelectedShift(val)
-              setSelectedDept(null)
-              setPage(1)
-            }}
-            options={shiftOptions}
-            allLabel="ทุกกะ"
-            placeholder="เลือกกะ"
-            title="กรองตามกะการทำงาน (เรียงตามเวลาใกล้ที่สุด)"
-          />
+            <div className="col-span-2 sm:col-span-1">
+              <ShiftSelect
+                value={selectedShift}
+                onChange={(val) => {
+                  setSelectedShift(val)
+                  setSelectedDept(null)
+                  setPage(1)
+                }}
+                options={shiftOptions}
+                allLabel="ทุกกะ"
+                placeholder="เลือกกะ"
+                title="กรองตามกะการทำงาน (เรียงตามเวลาใกล้ที่สุด)"
+              />
+            </div>
+          </div>
 
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-[#9AA5B8] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -396,7 +401,7 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
                 setSearch(e.target.value)
                 setPage(1)
               }}
-              className="w-full bg-white border border-[#E1E6EF] text-[#16233D] placeholder-[#9AA5B8] text-xs rounded-xl pl-10 pr-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-[#2E6FE0] shadow-sm"
+              className="w-full bg-white border border-[#E1E6EF] text-[#16233D] placeholder-[#9AA5B8] text-sm sm:text-xs rounded-xl pl-10 pr-4 py-2.5 min-h-[40px] sm:min-h-0 focus:outline-none focus:ring-2 focus:ring-[#2E6FE0] shadow-sm"
             />
           </div>
 
@@ -540,7 +545,119 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
             </div>
           ) : (
             <>
-              <div className="overflow-x-auto">
+              {/* Mobile Card View (< md) — อ่านง่าย กดแก้สถานะได้ทันทีโดยไม่ต้องเลื่อนตารางแนวนอน */}
+              <div className="md:hidden divide-y divide-[#E1E6EF]">
+                {paginatedEntries.map((e, idx) => {
+                  const rowNum = (currentPage - 1) * PAGE_SIZE + idx + 1
+                  const saving = savingIds.has(e.id)
+                  const oaList = (e.warehouse && oaOptions[e.warehouse]) || []
+                  const oaChoices = Array.from(new Set(['-', ...oaList, e.oa_status || '-']))
+                  const statusChoices = Array.from(
+                    new Set([...workStatuses, ...(e.work_status ? [e.work_status] : [])])
+                  )
+
+                  return (
+                    <div key={e.id} className="p-3.5 space-y-2.5 bg-white">
+                      {/* Header: Row # + Name + Actions */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="mt-0.5 inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-lg bg-[#F4F6FA] text-[#5B6B85] text-[11px] font-bold tabular-nums flex-shrink-0">
+                            {rowNum}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-[#16233D] leading-snug break-words">
+                              {employeeFullName(e)}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-[#5B6B85]">
+                              <span className="font-mono font-medium">{e.po_id || '—'}</span>
+                              <span>·</span>
+                              <span className="font-medium text-[#16233D]">{e.department_name || '—'}</span>
+                              {warehouse === 'all' && e.warehouse && (
+                                <span className="text-[10px] font-semibold bg-[#F4F6FA] border border-[#E1E6EF] px-1.5 py-0.5 rounded">
+                                  {e.warehouse}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1 inline-flex items-center text-[11px] font-medium text-[#5B6B85] bg-[#F8FAFC] border border-[#E1E6EF] px-2 py-0.5 rounded-md">
+                              กะ {formatShiftRange(e.shift_start, e.shift_end)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                          {saving ? (
+                            <Loader2 className="w-4 h-4 text-[#2E6FE0] animate-spin" />
+                          ) : (
+                            <>
+                              <Link
+                                href={`/namelist/${e.id}/edit?wh=${encodeURIComponent(warehouse)}`}
+                                title="แก้ไขรายการ"
+                                className="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-[#E1E6EF] text-[#5B6B85] active:bg-[#EEF3FC] active:text-[#2E6FE0]"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() => setEntryToDelete(e)}
+                                title="ลบออกจาก Namelist"
+                                className="w-9 h-9 inline-flex items-center justify-center rounded-xl bg-[#FDECEC] text-[#E5484D] active:bg-[#FCD8D8]"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Controls: OA + Work Status */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-[#5B6B85] mb-1">ต่างพื้นที่</label>
+                          <select
+                            value={e.oa_status || '-'}
+                            disabled={saving}
+                            onChange={(ev) => patchEntry(e, { oa_status: ev.target.value })}
+                            className="w-full h-9 px-2.5 text-xs bg-[#FAFBFD] border border-[#E1E6EF] rounded-xl text-[#16233D] font-medium focus:outline-none focus:ring-2 focus:ring-[#2E6FE0]"
+                          >
+                            {oaChoices.map((o) => (
+                              <option key={o} value={o}>
+                                {o}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-[#5B6B85] mb-1">Status การทำงาน</label>
+                          <select
+                            value={e.work_status || ''}
+                            disabled={saving}
+                            onChange={(ev) => patchEntry(e, { work_status: ev.target.value || null })}
+                            className="w-full h-9 px-2.5 text-xs bg-[#FAFBFD] border border-[#E1E6EF] rounded-xl text-[#16233D] font-medium focus:outline-none focus:ring-2 focus:ring-[#2E6FE0]"
+                          >
+                            <option value="">— เลือก —</option>
+                            {statusChoices.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      {/* Note */}
+                      <div>
+                        <NoteInput
+                          value={e.note || ''}
+                          onSave={(v) => patchEntry(e, { note: v.trim() || null })}
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Desktop Table View (md+) */}
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-[#E1E6EF] text-[11px] font-bold text-[#5B6B85]">

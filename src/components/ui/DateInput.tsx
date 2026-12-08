@@ -61,12 +61,12 @@ export function DateInput({
   return (
     <div
       onClick={openPicker}
-      className={`relative inline-flex items-center justify-between gap-2.5 bg-white border border-[#E1E6EF] text-xs font-medium rounded-xl px-3 py-2.5 shadow-sm hover:border-[#2E6FE0] focus-within:ring-2 focus-within:ring-[#2E6FE0] transition-all cursor-pointer select-none ${
+      className={`relative inline-flex items-center justify-between gap-2 bg-white border border-[#E1E6EF] text-sm sm:text-xs font-medium rounded-xl px-3 py-2.5 min-h-[40px] sm:min-h-0 shadow-sm hover:border-[#2E6FE0] focus-within:ring-2 focus-within:ring-[#2E6FE0] transition-all cursor-pointer select-none ${
         disabled ? 'opacity-50 cursor-not-allowed bg-gray-50' : ''
       } ${className}`}
       title={title}
     >
-      <span className={`tracking-normal ${displayDate ? 'text-[#16233D] font-medium' : 'text-[#9AA5B8]'}`}>
+      <span className={`tracking-normal truncate ${displayDate ? 'text-[#16233D] font-medium' : 'text-[#9AA5B8]'}`}>
         {displayDate || placeholder}
       </span>
 
@@ -78,16 +78,16 @@ export function DateInput({
               e.stopPropagation()
               onChange('')
             }}
-            className="p-0.5 rounded-full text-[#9AA5B8] hover:text-[#E5484D] hover:bg-[#FCE8E8] transition-colors cursor-pointer"
+            className="relative z-20 p-1 sm:p-0.5 rounded-full text-[#9AA5B8] hover:text-[#E5484D] hover:bg-[#FCE8E8] transition-colors cursor-pointer"
             title="ล้างวันที่"
           >
-            <X size={13} />
+            <X size={14} />
           </button>
         )}
-        <Calendar size={14} className="text-[#5B6B85] pointer-events-none" />
+        <Calendar size={15} className="text-[#5B6B85] pointer-events-none" />
       </div>
 
-      {/* Input จริงที่ซ่อนไว้เพื่อเปิด Native Date Picker และรองรับ Accessibility */}
+      {/* Input จริงวางทับแบบโปร่งใสเพื่อให้แตะบนมือถือ (iOS/Android) เปิด Native Date Picker ได้ทันที */}
       <input
         ref={inputRef}
         id={id}
@@ -98,9 +98,10 @@ export function DateInput({
         required={required}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className="absolute inset-0 w-full h-full opacity-0 pointer-events-none -z-10"
-        tabIndex={-1}
-        aria-hidden="true"
+        className={`absolute inset-0 w-full h-full opacity-0 z-10 ${
+          disabled ? 'pointer-events-none' : 'cursor-pointer'
+        }`}
+        aria-label={title}
       />
     </div>
   )

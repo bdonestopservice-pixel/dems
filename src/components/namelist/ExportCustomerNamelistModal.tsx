@@ -219,10 +219,15 @@ export function ExportCustomerNamelistModal({
   if (!isOpen) return null
 
   return (
-    <div
-      ref={popoverRef}
-      className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-[340px] sm:w-[380px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-[#E1E6EF] p-4 sm:p-5 z-50 text-left select-none animate-in fade-in zoom-in-95 duration-150"
-    >
+    <>
+      <div
+        className="sm:hidden fixed inset-0 bg-[#16233D]/40 backdrop-blur-[1px] z-40"
+        onClick={onClose}
+      />
+      <div
+        ref={popoverRef}
+        className="fixed inset-x-3 bottom-3 sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-[380px] max-h-[85vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-[#E1E6EF] p-4 sm:p-5 z-50 text-left select-none animate-in fade-in zoom-in-95 duration-150"
+      >
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
@@ -377,7 +382,8 @@ export function ExportCustomerNamelistModal({
           </>
         )}
       </button>
-    </div>
+      </div>
+    </>
   )
 }
 
