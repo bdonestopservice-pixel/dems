@@ -542,7 +542,8 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-[#E1E6EF] text-[11px] font-bold text-[#5B6B85]">
-                      <th className="py-3.5 px-4 whitespace-nowrap">รหัสพนักงาน</th>
+                      <th className="py-3.5 pl-4 pr-2 w-[52px] text-center whitespace-nowrap">ลำดับ</th>
+                      <th className="py-3.5 px-3 whitespace-nowrap">รหัสพนักงาน</th>
                       <th className="py-3.5 px-3 whitespace-nowrap">ชื่อ-นามสกุล</th>
                       <th className="py-3.5 px-3">แผนก</th>
                       <th className="py-3.5 px-3">กะ</th>
@@ -553,7 +554,8 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F4F6FA]">
-                    {paginatedEntries.map((e) => {
+                    {paginatedEntries.map((e, idx) => {
+                      const rowNum = (currentPage - 1) * PAGE_SIZE + idx + 1
                       const saving = savingIds.has(e.id)
                       const oaList = (e.warehouse && oaOptions[e.warehouse]) || []
                       const oaChoices = Array.from(new Set(['-', ...oaList, e.oa_status || '-']))
@@ -563,7 +565,10 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
 
                       return (
                         <tr key={e.id} className="hover:bg-[#FAFBFD] transition-colors">
-                          <td className="py-3 px-4 text-xs text-[#5B6B85] font-mono whitespace-nowrap">
+                          <td className="py-3 pl-4 pr-2 text-xs font-semibold text-[#5B6B85] text-center tabular-nums whitespace-nowrap">
+                            {rowNum}
+                          </td>
+                          <td className="py-3 px-3 text-xs text-[#5B6B85] font-mono whitespace-nowrap">
                             {e.po_id || '—'}
                           </td>
                           <td className="py-3 px-3 text-xs font-bold text-[#16233D] whitespace-nowrap">

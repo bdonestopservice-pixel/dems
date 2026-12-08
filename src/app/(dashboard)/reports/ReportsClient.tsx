@@ -597,7 +597,8 @@ export function ReportsClient({
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="border-b border-[#E1E6EF] text-[11px] font-bold text-[#5B6B85] bg-white">
-                          <th className="py-3 px-6 whitespace-nowrap">รหัสพนักงาน</th>
+                          <th className="py-3 pl-5 pr-2 w-[56px] text-center whitespace-nowrap">ลำดับ</th>
+                          <th className="py-3 px-4 whitespace-nowrap">รหัสพนักงาน</th>
                           <th className="py-3 px-4 whitespace-nowrap">ชื่อ-นามสกุล</th>
                           <th className="py-3 px-4 whitespace-nowrap">แผนก</th>
                           <th className="py-3 px-4 whitespace-nowrap">กะ</th>
@@ -605,10 +606,15 @@ export function ReportsClient({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#F4F6FA]">
-                        {activeSheet.entries.map((e) => (
+                        {activeSheet.entries.map((e, idx) => (
                           <tr key={e.id} className="hover:bg-[#F8FAFC] transition-colors">
+                            {/* ลำดับที่ */}
+                            <td className="py-3 pl-5 pr-2 whitespace-nowrap text-xs font-semibold text-[#5B6B85] text-center tabular-nums">
+                              {idx + 1}
+                            </td>
+
                             {/* รหัสพนักงาน */}
-                            <td className="py-3 px-6 whitespace-nowrap text-xs font-bold text-[#16233D]">
+                            <td className="py-3 px-4 whitespace-nowrap text-xs font-bold text-[#16233D]">
                               {e.po_id || '—'}
                             </td>
 

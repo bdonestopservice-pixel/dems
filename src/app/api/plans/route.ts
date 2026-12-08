@@ -125,6 +125,7 @@ export async function GET(request: NextRequest) {
       shift_type: row.shifts?.type,
       department_name: row.departments?.name || '—',
       current_count: employees.length,
+      sent_count: employees.filter((e: any) => Boolean(e.sent_to_namelist)).length,
     }
   })
 

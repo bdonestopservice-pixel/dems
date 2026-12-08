@@ -125,6 +125,7 @@ export interface Plan {
   shift_type?: 'D' | 'N' | 'H'
   department_name?: string
   current_count?: number
+  sent_count?: number
 }
 
 export interface PlanEmployee {
