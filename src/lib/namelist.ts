@@ -1,6 +1,22 @@
 import type { NamelistEntry } from '@/types'
 
-/** select string สำหรับดึง namelist พร้อม join พนักงาน/แผนก/กะ */
+/** select string แบบกระชับสำหรับหน้า Namelist / Reports (ลด payload ~70% ไม่ดึงที่อยู่/ข้อมูลส่วนตัวที่ไม่ได้ใช้) */
+export const NAMELIST_SELECT_SLIM = `
+  id, date, employee_id, department_id, shift_id, work_status, oa_status, note, sort_order, created_at, updated_at,
+  employees:employee_id (id, po_id, prefix, first_name, last_name, warehouse),
+  departments:department_id (id, name, warehouse, type, shift_name),
+  shifts:shift_id (id, warehouse, start_time, end_time, type)
+`
+
+/** select string แบบกระชับพร้อม inner join แผนกเพื่อกรองตามคลังที่ระดับ SQL */
+export const NAMELIST_SELECT_INNER_DEPT_SLIM = `
+  id, date, employee_id, department_id, shift_id, work_status, oa_status, note, sort_order, created_at, updated_at,
+  employees:employee_id (id, po_id, prefix, first_name, last_name, warehouse),
+  departments:department_id!inner (id, name, warehouse, type, shift_name),
+  shifts:shift_id (id, warehouse, start_time, end_time, type)
+`
+
+/** select string สำหรับดึง namelist พร้อม join พนักงาน/แผนก/กะ (ครบทุกฟิลด์รวมที่อยู่) */
 export const NAMELIST_SELECT = `
   *,
   employees:employee_id (id, po_id, prefix, first_name, last_name, warehouse, first_name_en, last_name_en, gender, dob, phone, id_card, start_date, ops_id, address_full, address_no, address_moo, address_trok, address_soi, address_road, address_tambon, address_amphoe, address_province, address_zipcode),

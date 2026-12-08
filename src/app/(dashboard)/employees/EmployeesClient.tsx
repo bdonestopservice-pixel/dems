@@ -185,7 +185,7 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
     })
   }
 
-  // Helper to fetch any missing selected employees before exporting
+  // Helper ดึงข้อมูลพนักงานที่เลือกแบบแบ่งชุดทีละ 80 IDs (กัน URL ยาวเกิน HTTP 414 และกัน Serverless Timeout)
   async function getSelectedEmployeesData(): Promise<Employee[]> {
     const ids = Array.from(selectedIds)
     if (ids.length === 0) return []
@@ -194,16 +194,22 @@ export function EmployeesClient({ session }: EmployeesClientProps) {
     const missingIds = ids.filter((id) => !selectedEmployeesCache.current.has(id))
 
     if (missingIds.length > 0) {
-      try {
-        const res = await fetch(`/api/employees?ids=${missingIds.join(',')}&limit=1000`)
-        if (res.ok) {
-          const data = await res.json()
-          ;(data.employees || []).forEach((emp: Employee) => {
-            selectedEmployeesCache.current.set(emp.id, emp)
+      const BATCH_SIZE = 80
+      for (let i = 0; i < missingIds.length; i += BATCH_SIZE) {
+        const batch = missingIds.slice(i, i + BATCH_SIZE)
+        try {
+          const res = await fetch(`/api/employees?ids=${batch.join(',')}&mode=export&limit=1000`, {
+            cache: 'no-store',
           })
+          if (res.ok) {
+            const data = await res.json()
+            ;(data.employees || []).forEach((emp: Employee) => {
+              selectedEmployeesCache.current.set(emp.id, emp)
+            })
+          }
+        } catch (err) {
+          console.error('Error fetching selected employees batch for export:', err)
         }
-      } catch (err) {
-        console.error('Error fetching selected employees for export:', err)
       }
     }
 

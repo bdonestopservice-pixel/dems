@@ -27,124 +27,145 @@ export async function GET(request: NextRequest) {
   const warehouse = searchParams.get('warehouse') || 'all'
   const status = searchParams.get('status') || 'all'
   const startDate = searchParams.get('start_date')?.trim() || ''
-  const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10))
-  const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '100', 10)))
+  const isExportMode = searchParams.get('mode') === 'export'
+  const maxPageSize = isExportMode ? 1000 : 100
+  const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1)
+  const limit = Math.min(
+    maxPageSize,
+    Math.max(1, parseInt(searchParams.get('limit') || (isExportMode ? '1000' : '100'), 10) || (isExportMode ? 1000 : 100))
+  )
   const idsParam = searchParams.get('ids')
   const fetchAll = searchParams.get('all') === 'true'
   const excludeBlacklisted = searchParams.get('exclude_blacklisted') === 'true'
 
   const supabase = createServerSupabaseClient()
 
-  // Base query with joined banks and warehouses
-  let query = supabase
-    .from('employees')
-    .select(
-      `
-      *,
-      warehouses:warehouse (id, name),
-      banks:bank_id (id, name, code)
-    `,
-      { count: 'exact' }
-    )
+  // Helper สร้าง Base query (รองรับทั้งโหมดปกติ โหมด chunked export และป้องกัน all=true โหลดเกินเพดานหน่วยความจำ)
+  const buildBaseQuery = () => {
+    let q = supabase
+      .from('employees')
+      .select(
+        `
+        *,
+        warehouses:warehouse (id, name),
+        banks:bank_id (id, name, code)
+      `,
+        { count: 'exact' }
+      )
 
-  // 1. Specific IDs filter (when exporting selected rows)
-  if (idsParam) {
-    const ids = idsParam.split(',').map((id) => id.trim()).filter(Boolean)
-    if (ids.length > 0) {
-      query = query.in('id', ids)
-    }
-  }
-
-  // 2. Warehouse filter
-  if (warehouse && warehouse !== 'all') {
-    query = query.eq('warehouse', warehouse)
-  }
-
-  // 2.1 Start date filter
-  if (startDate) {
-    query = query.eq('start_date', startDate)
-  }
-
-  // 3. Status filter
-  if (status === 'active') {
-    query = query.eq('is_active', true)
-  } else if (status === 'inactive') {
-    query = query.eq('is_active', false)
-  }
-
-  // 4. Search query (supports multi-word search e.g. "พงศกร เล็กดวง" or "นาย สมชาย")
-  // Optimized: Type-aware targeted column matching to eliminate redundant regex scanning on 16,000+ rows
-  if (search) {
-    const words = search
-      .split(/\s+/)
-      .map((w) => w.replace(/[,()]/g, '').trim())
-      .filter(Boolean)
-
-    for (const word of words) {
-      const s = `%${word}%`
-      const isDigitsOnly = /^\d+$/.test(word)
-      const isPoIdPattern = /^(po|os|ops)/i.test(word)
-      const isThai = /[\u0E00-\u0E7F]/.test(word)
-      const isThaiPrefix = /^(นาย|นาง|น\.ส|ด\.ช|ด\.ญ|คุณ)/.test(word)
-      const isEnglish = /^[a-zA-Z\s]+$/.test(word)
-
-      let targetFields: string[]
-
-      if (isPoIdPattern) {
-        // Explicit PO, OS, or OPS ID pattern e.g. "PO100001", "OS10002", "OPS123"
-        targetFields = [`po_id.ilike.${s}`, `ops_id.ilike.${s}`]
-      } else if (isDigitsOnly) {
-        // Pure digits e.g. "1103700123456" (ID card), "0812345678" (phone), or "10001" (PO numeric part)
-        targetFields = [`id_card.ilike.${s}`, `phone.ilike.${s}`, `po_id.ilike.${s}`]
-      } else if (isThai) {
-        // Thai text e.g. "สมชาย", "ใจดี" — ตรวจ prefix เฉพาะคำนำหน้าชื่อเพื่อลดการสแกนคอลัมน์ที่ไม่จำเป็น
-        targetFields = isThaiPrefix
-          ? [`first_name.ilike.${s}`, `last_name.ilike.${s}`, `prefix.ilike.${s}`]
-          : [`first_name.ilike.${s}`, `last_name.ilike.${s}`]
-      } else if (isEnglish) {
-        // English text e.g. "John", "Smith"
-        targetFields = [
-          `first_name_en.ilike.${s}`,
-          `last_name_en.ilike.${s}`,
-          `first_name.ilike.${s}`,
-          `last_name.ilike.${s}`,
-        ]
-      } else {
-        // Mixed text fallback
-        targetFields = [
-          `first_name.ilike.${s}`,
-          `last_name.ilike.${s}`,
-          `po_id.ilike.${s}`,
-          `id_card.ilike.${s}`,
-        ]
+    if (idsParam) {
+      const ids = idsParam.split(',').map((id) => id.trim()).filter(Boolean)
+      if (ids.length > 0) {
+        q = q.in('id', ids)
       }
-
-      query = query.or(targetFields.join(','))
     }
+
+    if (warehouse && warehouse !== 'all') {
+      q = q.eq('warehouse', warehouse)
+    }
+
+    if (startDate) {
+      q = q.eq('start_date', startDate)
+    }
+
+    if (status === 'active') {
+      q = q.eq('is_active', true)
+    } else if (status === 'inactive') {
+      q = q.eq('is_active', false)
+    }
+
+    if (search) {
+      const words = search
+        .split(/\s+/)
+        .map((w) => w.replace(/[,()]/g, '').trim())
+        .filter(Boolean)
+
+      for (const word of words) {
+        const s = `%${word}%`
+        const isDigitsOnly = /^\d+$/.test(word)
+        const isPoIdPattern = /^(po|os|ops)/i.test(word)
+        const isThai = /[\u0E00-\u0E7F]/.test(word)
+        const isThaiPrefix = /^(นาย|นาง|น\.ส|ด\.ช|ด\.ญ|คุณ)/.test(word)
+        const isEnglish = /^[a-zA-Z\s]+$/.test(word)
+
+        let targetFields: string[]
+
+        if (isPoIdPattern) {
+          targetFields = [`po_id.ilike.${s}`, `ops_id.ilike.${s}`]
+        } else if (isDigitsOnly) {
+          targetFields = [`id_card.ilike.${s}`, `phone.ilike.${s}`, `po_id.ilike.${s}`]
+        } else if (isThai) {
+          targetFields = isThaiPrefix
+            ? [`first_name.ilike.${s}`, `last_name.ilike.${s}`, `prefix.ilike.${s}`]
+            : [`first_name.ilike.${s}`, `last_name.ilike.${s}`]
+        } else if (isEnglish) {
+          targetFields = [
+            `first_name_en.ilike.${s}`,
+            `last_name_en.ilike.${s}`,
+            `first_name.ilike.${s}`,
+            `last_name.ilike.${s}`,
+          ]
+        } else {
+          targetFields = [
+            `first_name.ilike.${s}`,
+            `last_name.ilike.${s}`,
+            `po_id.ilike.${s}`,
+            `id_card.ilike.${s}`,
+          ]
+        }
+
+        q = q.or(targetFields.join(','))
+      }
+    }
+
+    return q
+      .order('po_id', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .order('start_date', { ascending: false, nullsFirst: false })
   }
 
-  // Order by po_id descending (รหัสพนักงานล่าสุดขึ้นก่อนเสมอ เช่น PO110024, PO112025 โดยกลุ่ม PO จะอยู่บนสุดเสมอ)
-  query = query
-    .order('po_id', { ascending: false, nullsFirst: false })
-    .order('created_at', { ascending: false })
-    .order('start_date', { ascending: false, nullsFirst: false })
+  let data: any[] = []
+  let count: number | null = null
+  let truncated = false
 
-  // Pagination (unless fetchAll is requested)
-  if (!fetchAll && !idsParam) {
-    const from = (page - 1) * limit
-    const to = from + limit - 1
-    query = query.range(from, to)
-  }
-
-  const { data, error, count } = await query
-
-  if (error) {
-    console.error('Error fetching employees:', error)
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  if (fetchAll && !idsParam) {
+    // ป้องกัน Vercel Serverless Timeout / Memory Limit เมื่อข้อมูลโตเกิน 40,000-50,000 แถว:
+    // ดึงแบบแบ่งชุดทีละ 1,000 แถวและจำกัดสูงสุด 5,000 แถวต่อ 1 Request (หากเกินให้ใช้ mode=export&page=N&limit=1000)
+    const MAX_ALL_ROWS = 5000
+    const CHUNK_SIZE = 1000
+    for (let offset = 0; offset < MAX_ALL_ROWS; offset += CHUNK_SIZE) {
+      const res = await buildBaseQuery().range(offset, offset + CHUNK_SIZE - 1)
+      if (res.error) {
+        console.error('Error fetching employees (all chunk):', res.error)
+        return NextResponse.json({ error: res.error.message }, { status: 500 })
+      }
+      if (count === null && typeof res.count === 'number') count = res.count
+      const chunkRows = res.data || []
+      data.push(...chunkRows)
+      if (chunkRows.length < CHUNK_SIZE) break
+    }
+    if (typeof count === 'number' && count > data.length) {
+      truncated = true
+    }
+  } else {
+    let query = buildBaseQuery()
+    if (!idsParam) {
+      const from = (page - 1) * limit
+      const to = from + limit - 1
+      query = query.range(from, to)
+    }
+    const res = await query
+    if (res.error) {
+      console.error('Error fetching employees:', res.error)
+      return NextResponse.json({ error: res.error.message }, { status: 500 })
+    }
+    data = res.data || []
+    count = res.count
   }
 
   const total = count ?? (data?.length || 0)
   const totalPages = Math.ceil(total / limit) || 1
+  const hasMore = fetchAll ? truncated : !idsParam && page < totalPages
 
   // Format joined fields and blacklist attributes for convenience
   const formatted = (data || []).map((emp: any) => {
@@ -193,6 +214,8 @@ export async function GET(request: NextRequest) {
       page,
       limit,
       totalPages,
+      hasMore,
+      ...(truncated ? { truncated: true, nextPage: Math.floor(data.length / 1000) + 1 } : {}),
     },
     {
       headers: {

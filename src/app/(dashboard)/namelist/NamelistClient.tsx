@@ -124,18 +124,36 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
     window.history.replaceState({}, '', url.toString())
   }, [])
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [selectedDept, setSelectedDept] = useState<string | null>(null)
   const [selectedShift, setSelectedShift] = useState<string>('all')
   const [page, setPage] = useState(1)
 
   const [warehouses, setWarehouses] = useState<Warehouse[]>([])
   const [entries, setEntries] = useState<NamelistEntry[]>([])
+  const [totalDayCount, setTotalDayCount] = useState(0)
+  const [shiftFilteredTotal, setShiftFilteredTotal] = useState(0)
+  const [totalFiltered, setTotalFiltered] = useState(0)
+  const [totalPages, setTotalPages] = useState(1)
+  const [shiftOptions, setShiftOptions] = useState<{ id: string; label: string }[]>([
+    { id: 'all', label: 'ทุกกะ' },
+  ])
+  const [departmentStats, setDepartmentStats] = useState<{ name: string; count: number }[]>([])
   const [workStatuses, setWorkStatuses] = useState<string[]>([])
   const [oaOptions, setOaOptions] = useState<Record<string, string[]>>({})
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [savingIds, setSavingIds] = useState<Set<string>>(new Set())
   const [toast, setToast] = useState<Toast>(null)
+
+  // Debounce ช่องค้นหา 250ms เพื่อลดการยิง API ถี่เกินไปขณะพิมพ์
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(search)
+      setPage(1)
+    }, 250)
+    return () => clearTimeout(t)
+  }, [search])
 
   // สถานะสำหรับ Popup ยืนยันการลบ
   const [entryToDelete, setEntryToDelete] = useState<NamelistEntry | null>(null)
@@ -171,7 +189,7 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
     setWarehouses(isSuperAdmin ? allWarehouses : allWarehouses.filter((w) => userWarehouses.includes(w.id)))
   }, [isSuperAdmin, allWarehouses, userWarehouses])
 
-  // โหลดข้อมูลของวัน/คลังที่เลือก (รองรับ silent update เบื้องหลังสำหรับ realtime โดยไม่กระพริบจอโหลด)
+  // โหลดข้อมูลเฉพาะหน้าปัจจุบันแบบ Server-side Pagination (ส่งมาแค่ 50 แถว/หน้า ไม่โหลดทั้งวันให้เบราว์เซอร์อืด)
   const fetchEntries = useCallback(async (silent = false) => {
     const seq = ++requestSeq.current
     if (!silent) {
@@ -179,17 +197,42 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
       setLoadError(null)
     }
     try {
-      const params = new URLSearchParams({ date, warehouse, _t: String(Date.now()) })
+      const params = new URLSearchParams({
+        date,
+        warehouse,
+        page: String(page),
+        limit: String(PAGE_SIZE),
+        shift: selectedShift || 'all',
+        _t: String(Date.now()),
+      })
+      if (selectedDept) params.set('department', selectedDept)
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim())
+
       const res = await fetch(`/api/namelist?${params.toString()}`, {
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache' },
       })
       const data = await res.json()
-      if (seq !== requestSeq.current) return // มีการเปลี่ยนวัน/คลังซ้อนเข้ามา ทิ้งผลเก่า
+      if (seq !== requestSeq.current) return // มีการเปลี่ยนวัน/คลัง/หน้าซ้อนเข้ามา ทิ้งผลเก่า
       if (!res.ok) throw new Error(data.error || 'โหลดรายชื่อไม่สำเร็จ')
-      setEntries(data.entries || [])
+
+      const nextEntries: NamelistEntry[] = data.entries || []
+      setEntries(nextEntries)
+      setTotalDayCount(data.summary?.total ?? nextEntries.length)
+      setShiftFilteredTotal(data.shift_filtered_total ?? nextEntries.length)
+      setTotalFiltered(data.filtered_total ?? nextEntries.length)
+      setTotalPages(Math.max(1, data.total_pages ?? 1))
+      setShiftOptions(
+        Array.isArray(data.shift_options) && data.shift_options.length > 0
+          ? data.shift_options
+          : [{ id: 'all', label: 'ทุกกะ' }]
+      )
+      setDepartmentStats(Array.isArray(data.department_stats) ? data.department_stats : [])
       setWorkStatuses(data.work_statuses || [])
       setOaOptions(data.oa_options || {})
+      if (typeof data.page === 'number' && data.page !== page) {
+        setPage(data.page)
+      }
     } catch (err: any) {
       if (seq !== requestSeq.current) return
       if (!silent) setLoadError(err.message || 'โหลดรายชื่อไม่สำเร็จ')
@@ -198,7 +241,7 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
         setLoading(false)
       }
     }
-  }, [date, warehouse])
+  }, [date, warehouse, page, selectedShift, selectedDept, debouncedSearch])
 
   useEffect(() => {
     if (date) fetchEntries()
@@ -225,42 +268,6 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
     fetchEntries(true)
   })
 
-  // ตัวเลือกกะสำหรับ Filter: ดึงจากข้อมูลกะที่มีอยู่จริงใน namelist ของวันนั้นๆ เรียงตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน)
-  const shiftOptions = useMemo(() => {
-    const map = new Map<string, { id: string; label: string; shift_start?: string; shift_end?: string }>()
-    for (const e of entries) {
-      if (e.shift_start && e.shift_end) {
-        const key = `${hhmm(e.shift_start)}–${hhmm(e.shift_end)}`
-        if (!map.has(key)) {
-          const typeLabel = e.shift_type === 'N' ? 'Night' : e.shift_type === 'H' ? 'Half' : 'Day'
-          map.set(key, {
-            id: key,
-            label: `${key} (${typeLabel})`,
-            shift_start: e.shift_start,
-            shift_end: e.shift_end,
-          })
-        }
-      } else if (e.shift_id && !map.has(e.shift_id)) {
-        map.set(e.shift_id, {
-          id: e.shift_id,
-          label: 'กะไม่ระบุเวลา',
-        })
-      }
-    }
-
-    const rawList = Array.from(map.values())
-
-    // เรียงกะตามรอบวันทำงานจริง (กะแรก 06:00 → กะสุดท้าย 05:00 ของอีกวัน)
-    const sortedShifts = [...rawList].sort((a, b) =>
-      compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end)
-    )
-
-    return [
-      { id: 'all', label: 'ทุกกะ' },
-      ...sortedShifts.map((s) => ({ id: s.id, label: s.label })),
-    ]
-  }, [entries])
-
   // รีเซ็ต selectedShift เป็น 'all' หากกะที่เลือกไว้เดิมไม่มีอยู่ในตัวเลือกของวันนั้นๆ
   useEffect(() => {
     if (selectedShift !== 'all' && !shiftOptions.some((o) => o.id === selectedShift)) {
@@ -268,64 +275,9 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
     }
   }, [shiftOptions, selectedShift])
 
-  // กรองตามกะที่เลือกแบบ Real-time (0ms Instant Filtering)
-  const shiftFilteredEntries = useMemo(() => {
-    if (!selectedShift || selectedShift === 'all') return entries
-    return entries.filter((e) => {
-      const key = `${hhmm(e.shift_start)}–${hhmm(e.shift_end)}`
-      return key === selectedShift || e.shift_id === selectedShift
-    })
-  }, [entries, selectedShift])
-
-  // นับจำนวนคนแยกตามแผนกสำหรับแดชบอร์ด (อ้างอิงจากรายการที่ผ่านการกรองกะแล้ว)
-  const departmentStats = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const e of shiftFilteredEntries) {
-      const dept = e.department_name?.trim() || 'ไม่ระบุแผนก'
-      map.set(dept, (map.get(dept) || 0) + 1)
-    }
-    return Array.from(map.entries())
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count)
-  }, [shiftFilteredEntries])
-
-  // ค้นหาแบบ real-time ในรายชื่อวันนั้น (รหัส/ชื่อ) และกรองตามแผนกที่กดเลือก พร้อมจัดเรียงตามเวลาใกล้ที่สุด
-  const filteredEntries = useMemo(() => {
-    let list = shiftFilteredEntries
-
-    if (selectedDept) {
-      list = list.filter((e) => (e.department_name?.trim() || 'ไม่ระบุแผนก') === selectedDept)
-    }
-
-    const words = search.toLowerCase().split(/\s+/).filter(Boolean)
-    if (words.length > 0) {
-      list = list.filter((e) => {
-        const hay = `${e.po_id || ''} ${employeeFullName(e)}`.toLowerCase()
-        return words.every((w) => hay.includes(w))
-      })
-    }
-
-    // เรียงลำดับตามรอบวันทำงาน (06:00 → 05:59 ของอีกวัน) แล้วตามแผนก และตามลำดับที่แอดมินคีย์ตามใบลงเวลา
-    return [...list].sort((a, b) => {
-      const shiftCmp = compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end)
-      if (shiftCmp !== 0) return shiftCmp
-      const deptA = a.department_name || ''
-      const deptB = b.department_name || ''
-      if (deptA !== deptB) return deptA.localeCompare(deptB, 'th')
-      return compareKeyingOrder(a, b)
-    })
-  }, [shiftFilteredEntries, selectedDept, search])
-
-  // คำนวณ Pagination
-  const totalFiltered = filteredEntries.length
-  const totalPages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE))
+  // คำนวณตัวเลข Pagination จากผลลัพธ์ฝั่ง Server
   const currentPage = Math.min(page, totalPages)
-
-  const paginatedEntries = useMemo(() => {
-    const start = (currentPage - 1) * PAGE_SIZE
-    return filteredEntries.slice(start, start + PAGE_SIZE)
-  }, [filteredEntries, currentPage])
-
+  const paginatedEntries = entries
   const fromRecord = totalFiltered === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1
   const toRecord = Math.min(currentPage * PAGE_SIZE, totalFiltered)
 
@@ -376,6 +328,7 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
       })
       broadcastRealtime('namelist-updated')
       setEntryToDelete(null)
+      fetchEntries(true)
     } catch (err: any) {
       showToast({ type: 'error', text: err.message || 'ลบไม่สำเร็จ' })
     } finally {
@@ -462,7 +415,6 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
             <ExportCustomerNamelistModal
               isOpen={showExportModal}
               onClose={() => setShowExportModal(false)}
-              entries={entries}
               date={date}
               warehouse={warehouse}
               initialDepartment={selectedDept}
@@ -503,7 +455,7 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
                   : 'bg-[#EEF3FC] text-[#2E6FE0]'
               )}
             >
-              {shiftFilteredEntries.length} คน
+              {shiftFilteredTotal} คน
             </span>
           </button>
 
@@ -568,15 +520,15 @@ export function NamelistClient({ session: initialSession, initialDate, initialWa
             </div>
           ) : loadError ? (
             <div className="p-14 text-center text-[#E5484D] text-xs font-semibold">{loadError}</div>
-          ) : filteredEntries.length === 0 ? (
+          ) : totalFiltered === 0 ? (
             <div className="p-14 text-center text-[#5B6B85]">
               <ClipboardList className="w-8 h-8 mx-auto mb-2 text-gray-300" />
               <p className="text-sm font-semibold text-[#16233D]">
-                {entries.length === 0
+                {totalDayCount === 0
                   ? 'ยังไม่มีรายชื่อใน Namelist ของวันนี้'
                   : 'ไม่พบพนักงานในเงื่อนไขที่เลือก'}
               </p>
-              {entries.length === 0 ? (
+              {totalDayCount === 0 ? (
                 <p className="text-xs mt-1">กดปุ่ม “เพิ่มพนักงาน” หรือส่งรายชื่อมาจากหน้าจัดแพลนพนักงาน</p>
               ) : (
                 <p className="text-xs mt-1">

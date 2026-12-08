@@ -6,8 +6,12 @@ import { recordAuditLog } from '@/lib/audit-log'
 import {
   NAMELIST_SELECT,
   NAMELIST_SELECT_INNER_DEPT,
+  NAMELIST_SELECT_SLIM,
+  NAMELIST_SELECT_INNER_DEPT_SLIM,
   mapNamelistRow,
   chunk,
+  hhmm,
+  employeeFullName,
   compareWorkdayShift,
   compareKeyingOrder,
 } from '@/lib/namelist'
@@ -27,6 +31,13 @@ export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl
   const date = searchParams.get('date') || ''
   const warehouse = searchParams.get('warehouse') || 'all'
+  const shiftParam = searchParams.get('shift')?.trim() || 'all'
+  const departmentParam = searchParams.get('department')?.trim() || ''
+  const searchParam = searchParams.get('search')?.trim() || ''
+  const includeProfile = searchParams.get('include_profile') === 'true'
+  const hasPaginationParams = searchParams.has('page') || searchParams.has('limit')
+  const requestedPage = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1)
+  const requestedLimit = Math.min(1000, Math.max(1, parseInt(searchParams.get('limit') || '50', 10) || 50))
 
   if (!DATE_RE.test(date)) {
     return NextResponse.json({ error: 'รูปแบบวันที่ไม่ถูกต้อง' }, { status: 400 })
@@ -50,7 +61,13 @@ export async function GET(request: NextRequest) {
       : []
 
   const hasSpecificWarehouseFilter = targetWarehouses.length > 0
-  const selectQuery = hasSpecificWarehouseFilter ? NAMELIST_SELECT_INNER_DEPT : NAMELIST_SELECT
+  const selectQuery = includeProfile
+    ? hasSpecificWarehouseFilter
+      ? NAMELIST_SELECT_INNER_DEPT
+      : NAMELIST_SELECT
+    : hasSpecificWarehouseFilter
+    ? NAMELIST_SELECT_INNER_DEPT_SLIM
+    : NAMELIST_SELECT_SLIM
 
   // 2. Start fetching work_statuses and oa_options concurrently in parallel
   const statusesPromise = supabase
@@ -118,6 +135,74 @@ export async function GET(request: NextRequest) {
     night: entries.filter((e) => e.shift_type === 'N').length,
   }
 
+  // สร้างตัวเลือกกะที่มีอยู่จริงของวันนั้นๆ (เรียงตามรอบวันทำงาน 06:00 → 05:59)
+  const shiftOptMap = new Map<string, { id: string; label: string; shift_start?: string; shift_end?: string }>()
+  for (const e of entries) {
+    if (e.shift_start && e.shift_end) {
+      const key = `${hhmm(e.shift_start)}–${hhmm(e.shift_end)}`
+      if (!shiftOptMap.has(key)) {
+        const typeLabel = e.shift_type === 'N' ? 'Night' : e.shift_type === 'H' ? 'Half' : 'Day'
+        shiftOptMap.set(key, {
+          id: key,
+          label: `${key} (${typeLabel})`,
+          shift_start: e.shift_start,
+          shift_end: e.shift_end,
+        })
+      }
+    } else if (e.shift_id && !shiftOptMap.has(e.shift_id)) {
+      shiftOptMap.set(e.shift_id, { id: e.shift_id, label: 'กะไม่ระบุเวลา' })
+    }
+  }
+  const shift_options = [
+    { id: 'all', label: 'ทุกกะ' },
+    ...Array.from(shiftOptMap.values())
+      .sort((a, b) => compareWorkdayShift(a.shift_start, a.shift_end, b.shift_start, b.shift_end))
+      .map((s) => ({ id: s.id, label: s.label })),
+  ]
+
+  // กรองตามกะบนฝั่ง Server (เพื่อสรุปจำนวนคนแยกแผนกให้แม่นยำ)
+  const effectiveShift =
+    shiftParam !== 'all' && shift_options.some((o) => o.id === shiftParam) ? shiftParam : 'all'
+  const shiftFiltered =
+    effectiveShift === 'all'
+      ? entries
+      : entries.filter((e) => {
+          const key = `${hhmm(e.shift_start)}–${hhmm(e.shift_end)}`
+          return key === effectiveShift || e.shift_id === effectiveShift
+        })
+
+  const deptCountMap = new Map<string, number>()
+  for (const e of shiftFiltered) {
+    const dept = e.department_name?.trim() || 'ไม่ระบุแผนก'
+    deptCountMap.set(dept, (deptCountMap.get(dept) || 0) + 1)
+  }
+  const department_stats = Array.from(deptCountMap.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count)
+
+  // กรองตามแผนกและคำค้นหาบนฝั่ง Server
+  let filtered = shiftFiltered
+  if (departmentParam) {
+    filtered = filtered.filter((e) => (e.department_name?.trim() || 'ไม่ระบุแผนก') === departmentParam)
+  }
+  if (searchParam) {
+    const words = searchParam.toLowerCase().split(/\s+/).filter(Boolean)
+    if (words.length > 0) {
+      filtered = filtered.filter((e) => {
+        const hay = `${e.po_id || ''} ${employeeFullName(e)}`.toLowerCase()
+        return words.every((w) => hay.includes(w))
+      })
+    }
+  }
+
+  const filtered_total = filtered.length
+  const total_pages = hasPaginationParams ? Math.max(1, Math.ceil(filtered_total / requestedLimit)) : 1
+  const safePage = hasPaginationParams ? Math.min(requestedPage, total_pages) : 1
+  const responseEntries = hasPaginationParams
+    ? filtered.slice((safePage - 1) * requestedLimit, safePage * requestedLimit)
+    : filtered
+  const has_more = hasPaginationParams ? safePage < total_pages : false
+
   // ตัวเลือก dropdown: รวมผลลัพธ์จาก Promise.all
   const whs = Array.from(new Set(entries.map((e) => e.warehouse).filter(Boolean))) as string[]
 
@@ -142,8 +227,16 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json(
     {
-      entries,
+      entries: responseEntries,
       summary,
+      shift_options,
+      department_stats,
+      shift_filtered_total: shiftFiltered.length,
+      filtered_total,
+      page: safePage,
+      limit: hasPaginationParams ? requestedLimit : filtered_total,
+      total_pages,
+      has_more,
       work_statuses: (statuses || []).map((s: any) => s.name),
       oa_options: oaOptions,
     },

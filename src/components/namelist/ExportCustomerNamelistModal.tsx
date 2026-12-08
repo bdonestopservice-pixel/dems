@@ -23,7 +23,7 @@ interface ShiftOption {
 interface ExportCustomerNamelistModalProps {
   isOpen: boolean
   onClose: () => void
-  entries: NamelistEntry[]
+  entries?: NamelistEntry[]
   date: string
   warehouse: string
   initialDepartment?: string | null
@@ -32,7 +32,7 @@ interface ExportCustomerNamelistModalProps {
 export function ExportCustomerNamelistModal({
   isOpen,
   onClose,
-  entries,
+  entries: propEntries,
   date,
   warehouse,
   initialDepartment = null,
@@ -44,14 +44,53 @@ export function ExportCustomerNamelistModal({
   // กะที่เลือก (null = ทุกกะ)
   const [selectedShiftKey, setSelectedShiftKey] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [fetchedEntries, setFetchedEntries] = useState<NamelistEntry[]>([])
+  const [loadingEntries, setLoadingEntries] = useState(false)
 
-  // ซิงค์ initialDepartment เมื่อเปิด modal
+  const entries = propEntries ?? fetchedEntries
+
+  // โหลดข้อมูลเฉพาะตอนกดเปิด Popup Export โดยแบ่งดึงทีละ 1,000 แถว (ไม่ถ่วงหน้า Namelist หลักและกัน Timeout)
   useEffect(() => {
-    if (isOpen) {
-      setSelectedDept(initialDepartment || null)
-      setSelectedShiftKey(null)
+    if (!isOpen) return
+    setSelectedDept(initialDepartment || null)
+    setSelectedShiftKey(null)
+
+    if (propEntries !== undefined) return
+
+    let cancelled = false
+    async function loadChunked() {
+      setLoadingEntries(true)
+      try {
+        const collected: NamelistEntry[] = []
+        let pageNum = 1
+        while (!cancelled && pageNum <= 50) {
+          const params = new URLSearchParams({
+            date,
+            warehouse,
+            page: String(pageNum),
+            limit: '1000',
+            _t: String(Date.now()),
+          })
+          const res = await fetch(`/api/namelist?${params.toString()}`, { cache: 'no-store' })
+          if (!res.ok) break
+          const data = await res.json()
+          const rows: NamelistEntry[] = data.entries || []
+          collected.push(...rows)
+          if (!data.has_more || rows.length === 0) break
+          pageNum++
+        }
+        if (!cancelled) setFetchedEntries(collected)
+      } catch (err) {
+        console.error('Failed to load namelist entries for export:', err)
+      } finally {
+        if (!cancelled) setLoadingEntries(false)
+      }
     }
-  }, [isOpen, initialDepartment])
+    loadChunked()
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, initialDepartment, propEntries, date, warehouse])
 
   // ปิดเมื่อคลิกนอกกล่อง หรือกด Escape
   useEffect(() => {
@@ -312,16 +351,21 @@ export function ExportCustomerNamelistModal({
       {/* ปุ่ม Export to Excel (สีเขียวตาม mockup) */}
       <button
         type="button"
-        disabled={count === 0 || exporting}
+        disabled={count === 0 || exporting || loadingEntries}
         onClick={handleExport}
         className={cn(
           'w-full py-3 px-4 rounded-xl text-xs font-bold text-white transition-all duration-150 flex items-center justify-center gap-2 shadow-sm',
-          count === 0 || exporting
+          count === 0 || exporting || loadingEntries
             ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
             : 'bg-[#10B981] hover:bg-[#059669] active:bg-[#047857] cursor-pointer'
         )}
       >
-        {exporting ? (
+        {loadingEntries ? (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>กำลังโหลดรายชื่อทั้งหมด...</span>
+          </>
+        ) : exporting ? (
           <>
             <Loader2 className="w-4 h-4 animate-spin" />
             <span>กำลังสร้างไฟล์ Excel...</span>
