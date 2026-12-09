@@ -838,3 +838,35 @@ export async function syncBatchEmployeesToSheet(
     throw err
   }
 }
+
+/**
+ * 5. สั่งซิงค์พนักงานเป็นชุดแบบ Non-Blocking ผ่าน Next.js after()
+ * ใช้เมื่อมีการแก้ข้อมูลอ้างอิงร่วม (เช่น เปลี่ยนชื่อธนาคารใน Dropdown)
+ * เพื่อให้พนักงานทุกคนที่ใช้ค่านั้นถูกอัปเดตลง Google Sheet MasterDEMS อัตโนมัติ
+ */
+export function scheduleBatchEmployeesSheetSync(
+  loadEmployees: () => Promise<Employee[]>,
+  label = 'batch-sync'
+): void {
+  const run = async () => {
+    try {
+      const employees = await loadEmployees()
+      if (!employees || employees.length === 0) return
+      const result = await reconcileEmployeesToSheet(employees, {
+        skipIfTimestampMatches: false,
+        maxLockWaitMs: 25_000,
+      })
+      console.log(
+        `[Google Sheets ${label}] synced ${employees.length} employees (updated=${result.updated}, appended=${result.appended}, busy=${Boolean(result.busy)})`
+      )
+    } catch (err: any) {
+      console.warn(`Google Sheets background ${label} warning:`, err?.message || err)
+    }
+  }
+
+  try {
+    after(run)
+  } catch {
+    void run()
+  }
+}
