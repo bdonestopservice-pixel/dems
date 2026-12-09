@@ -53,14 +53,18 @@ export async function PATCH(request: NextRequest, context: Ctx) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  // หากชื่อธนาคารเปลี่ยน ให้แตะ updated_at ของพนักงานทุกคนที่ใช้ธนาคารนี้
+  // หากชื่อหรือรหัสธนาคารเปลี่ยน ให้แตะ updated_at ของพนักงานทุกคนที่ใช้ธนาคารนี้
   // และสั่งซิงค์ลง Google Sheet MasterDEMS แบบ Non-Blocking ทันที
   const bankNameChanged =
     body.name !== undefined &&
     prevBank &&
     String(prevBank.name || '').trim() !== String(data.name || '').trim()
+  const bankCodeChanged =
+    body.code !== undefined &&
+    prevBank &&
+    String(prevBank.code || '').trim() !== String(data.code || '').trim()
 
-  if (bankNameChanged) {
+  if (bankNameChanged || bankCodeChanged) {
     const nowIso = new Date().toISOString()
     // 1. อัปเดต updated_at เพื่อให้ Cron sync-sheets เก็บตกได้ด้วยหากเกิดเหตุขัดข้อง
     await supabase
