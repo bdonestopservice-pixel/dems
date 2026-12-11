@@ -157,6 +157,7 @@ export function UserManagementClient({ initialSession }: UserManagementClientPro
               warehouses={availableWarehouses}
               allLabel="ทุกคลัง"
               title="กรองตามคลัง/สาขา"
+              className="text-sm sm:text-sm py-2.5"
             />
           )}
 

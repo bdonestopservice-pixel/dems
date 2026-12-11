@@ -274,7 +274,7 @@ export function DropdownConfigClient({ session }: Props) {
       {/* ── Body ────────────────────────────────────────── */}
       <div className="flex flex-col lg:flex-row flex-1 gap-4 lg:gap-5 px-4 sm:px-6 lg:px-8 pb-8 min-h-0">
         {/* Left panel: Category list */}
-        <div className="w-full lg:w-64 flex-shrink-0">
+        <div className="w-full lg:w-72 flex-shrink-0">
           <div className="bg-white border border-[#E1E6EF] rounded-2xl overflow-hidden">
             {CATEGORIES.map((cat) => {
               const Icon = cat.icon
@@ -299,22 +299,23 @@ export function DropdownConfigClient({ session }: Props) {
                       : 'text-[#16233D] hover:bg-[#F4F6FA]'
                   )}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     {isLocked ? (
-                      <Lock size={15} className="text-[#9AA5B8]" />
+                      <Lock size={15} className="text-[#9AA5B8] flex-shrink-0" />
                     ) : (
                       <Icon
                         size={15}
-                        className={
+                        className={cn(
+                          'flex-shrink-0',
                           isActive
                             ? isSuperAdminCategory
                               ? 'text-[#7C3AED]'
                               : 'text-[#2558B8]'
                             : 'text-[#5B6B85]'
-                        }
+                        )}
                       />
                     )}
-                    <span className="text-left leading-tight">{cat.label}</span>
+                    <span className="text-left leading-tight whitespace-nowrap">{cat.label}</span>
                   </div>
                   {!isLocked && count !== undefined && (
                     <span

@@ -248,8 +248,9 @@ export function Sidebar({
                   if (!canSeeAdminNavItem(item, session)) return null
                   const Icon = item.icon
                   const isActive = pathname.startsWith(item.href)
+                  const isSuperAdminItem = item.badge === 'Super Admin'
                   const showBadge =
-                    item.badge && (item.badge !== 'Super Admin' || isSuperAdminSession(session))
+                    item.badge && (!isSuperAdminItem || isSuperAdminSession(session))
                   return (
                     <Link
                       key={item.href}
@@ -257,12 +258,22 @@ export function Sidebar({
                       onClick={onMobileClose}
                       className={cn(
                         'sidebar-item',
-                        isActive && 'active',
+                        isActive && !isSuperAdminItem && 'active',
+                        isSuperAdminItem &&
+                          (isActive
+                            ? '!bg-[#F3EEFE] !text-[#7C3AED] font-semibold'
+                            : 'bg-[#F3EEFE]/40 hover:!bg-[#F3EEFE]/80 hover:!text-[#7C3AED]'),
                         effectiveCollapsed && 'justify-center px-0 mx-0'
                       )}
                       title={effectiveCollapsed ? item.label : undefined}
                     >
-                      <Icon size={18} className="flex-shrink-0" />
+                      <Icon
+                        size={18}
+                        className={cn(
+                          'flex-shrink-0',
+                          isSuperAdminItem && isActive && '!text-[#7C3AED]'
+                        )}
+                      />
                       {!effectiveCollapsed && (
                         <div className="flex items-center justify-between flex-1 min-w-0">
                           <span className="whitespace-nowrap">{item.label}</span>
@@ -271,7 +282,11 @@ export function Sidebar({
                               className={cn(
                                 'text-[10px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ml-1.5 transition-colors',
                                 isActive
-                                  ? 'bg-white text-[#2558B8] shadow-sm'
+                                  ? isSuperAdminItem
+                                    ? 'bg-white text-[#7C3AED] shadow-sm'
+                                    : 'bg-white text-[#2558B8] shadow-sm'
+                                  : isSuperAdminItem
+                                  ? 'bg-white/90 text-[#7C3AED]'
                                   : 'bg-[#F3EEFE] text-[#7C3AED]'
                               )}
                             >
