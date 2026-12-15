@@ -413,14 +413,11 @@ export function PlanningOverviewClient({
               const isAllSent = current > 0 && sentCount >= current
               const isPartialSent = sentCount > 0 && sentCount < current
 
-              let progressColor = 'bg-[#2E6FE0]'
-              if (isFull) {
-                progressColor = 'bg-[#2E9E5B]'
-              } else if (isZero) {
-                progressColor = 'bg-[#E5484D]'
-              } else if (percent >= 50) {
-                progressColor = 'bg-[#EAB308]'
-              }
+              const progressColor = isFull
+                ? 'bg-[#2E9E5B]'
+                : isZero
+                ? 'bg-[#E5484D]'
+                : 'bg-[#EAB308]'
 
               return (
                 <div

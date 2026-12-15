@@ -365,7 +365,7 @@ export function PlanRosterClient({ session, planId }: PlanRosterClientProps) {
               <div className="flex-1 sm:flex-none sm:w-48 bg-[#E1E6EF] h-2 rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-300 rounded-full ${
-                    isFull ? 'bg-[#2E9E5B]' : percent >= 50 ? 'bg-[#EAB308]' : 'bg-[#2E6FE0]'
+                    isFull ? 'bg-[#2E9E5B]' : currentCount === 0 ? 'bg-[#E5484D]' : 'bg-[#EAB308]'
                   }`}
                   style={{ width: `${percent}%` }}
                 />
@@ -377,10 +377,14 @@ export function PlanRosterClient({ session, planId }: PlanRosterClientProps) {
 
               <span
                 className={`text-[11px] font-semibold px-2.5 py-1 rounded-full whitespace-nowrap ${
-                  isFull ? 'bg-[#E7F6ED] text-[#2E9E5B]' : 'bg-[#FEF3E2] text-[#B45F17]'
+                  isFull
+                    ? 'bg-[#E7F6ED] text-[#2E9E5B]'
+                    : currentCount === 0
+                    ? 'bg-[#FCE8E8] text-[#E5484D]'
+                    : 'bg-[#FEF3E2] text-[#B45F17]'
                 }`}
               >
-                {isFull ? 'ครบตามแพลนแล้ว' : `ขาด ${missingCount} คน`}
+                {isFull ? 'ครบตามแพลนแล้ว' : currentCount === 0 ? 'ยังไม่มีคนเลย' : `ขาด ${missingCount} คน`}
               </span>
             </div>
           </div>
