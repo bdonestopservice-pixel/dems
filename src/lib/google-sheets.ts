@@ -218,32 +218,32 @@ function formatBankDisplay(bankCode?: string | null, bankName?: string | null): 
 }
 
 /**
- * คืนรายการ Google Sheet ปลายทางทั้งหมดที่ตั้งค่าไว้ (รองรับทั้งชีตหลักและชีตที่ 2)
+ * คืนรายการ Google Sheet ปลายทางทั้งหมดที่ตั้งค่าไว้
+ * รองรับชีตหลัก (GOOGLE_SHEET_ID) และชีตเสริมไม่จำกัด (GOOGLE_SHEET_ID_2, GOOGLE_SHEET_ID_3, ..., GOOGLE_SHEET_ID_10)
  */
 export function getConfiguredSheetTargets(): SheetTarget[] {
   const targets: SheetTarget[] = []
   const seen = new Set<string>()
+  const defaultTab = process.env.GOOGLE_SHEET_TAB_NAME?.trim() || DEFAULT_SHEET_TITLE
 
   const primaryId = process.env.GOOGLE_SHEET_ID?.trim()
   if (primaryId) {
     seen.add(primaryId)
     targets.push({
       spreadsheetId: primaryId,
-      tabName: process.env.GOOGLE_SHEET_TAB_NAME?.trim() || DEFAULT_SHEET_TITLE,
+      tabName: defaultTab,
       label: 'primary',
     })
   }
 
-  const secondaryId = process.env.GOOGLE_SHEET_ID_2?.trim()
-  if (secondaryId && !seen.has(secondaryId)) {
-    seen.add(secondaryId)
+  for (let i = 2; i <= 10; i++) {
+    const id = process.env[`GOOGLE_SHEET_ID_${i}`]?.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
     targets.push({
-      spreadsheetId: secondaryId,
-      tabName:
-        process.env.GOOGLE_SHEET_TAB_NAME_2?.trim() ||
-        process.env.GOOGLE_SHEET_TAB_NAME?.trim() ||
-        DEFAULT_SHEET_TITLE,
-      label: 'secondary',
+      spreadsheetId: id,
+      tabName: process.env[`GOOGLE_SHEET_TAB_NAME_${i}`]?.trim() || defaultTab,
+      label: i === 2 ? 'secondary' : `sheet_${i}`,
     })
   }
 
