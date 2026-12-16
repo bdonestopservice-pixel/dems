@@ -267,68 +267,101 @@ async function handleSync(request: NextRequest) {
       )
     }
 
-    // 2. ถือ Distributed Sync Lock ตลอดขั้นตอน อ่าน Sheet -> อัปเดต -> เพิ่มแถวตกหล่น (ป้องกันชนกับ Webhook/หน้าเว็บ)
+    // 2. ถือ Distributed Sync Lock ตลอดขั้นตอน อ่าน Sheet -> อัปเดต -> เพิ่มแถวตกหล่น (รองรับทั้งชีตหลักและชีตที่ 2)
     const lockOutcome = await withGoogleSheetsSyncLock(
       async () => {
-        const sheetTitle = await resolveSheetTitle(client.sheets, client.spreadsheetId)
-        const [sheetIndex, sheetHealth] = await Promise.all([
-          getSheetEmployeeIndex(client.sheets, client.spreadsheetId, sheetTitle),
-          shouldCheckMissingDiff
-            ? getSpreadsheetHealth(client.sheets, client.spreadsheetId, sheetTitle)
-            : Promise.resolve(null),
-        ])
+        const syncOneTarget = async (target: { spreadsheetId: string; tabName?: string; label: string }) => {
+          const sheetTitle = await resolveSheetTitle(client.sheets, target.spreadsheetId, target.tabName)
+          const [sheetIndex, sheetHealth] = await Promise.all([
+            getSheetEmployeeIndex(client.sheets, target.spreadsheetId, sheetTitle),
+            shouldCheckMissingDiff
+              ? getSpreadsheetHealth(client.sheets, target.spreadsheetId, sheetTitle)
+              : Promise.resolve(null),
+          ])
 
-        let totalUpdated = 0
-        let totalAppended = 0
-        let totalSkipped = 0
+          let totalUpdated = 0
+          let totalAppended = 0
+          let totalSkipped = 0
 
-        if (recentEmployees.length > 0) {
-          const recRes = await reconcileEmployeesToSheet(recentEmployees, {
-            requestedTitle: sheetTitle,
-            skipIfTimestampMatches: true,
-            existingIndex: sheetIndex,
-            lockHeld: true,
-          })
-          totalUpdated += recRes.updated
-          totalAppended += recRes.appended
-          totalSkipped += recRes.skipped
-        }
-
-        // ตรวจหาพนักงานตกหล่น (กรณี Sheet มีจำนวนน้อยกว่า DB)
-        let missingSynced = 0
-        const estimatedSheetCount = sheetIndex.uniqueIdCount + totalAppended
-        const needsDiffHealing =
-          forceDiff ||
-          (typeof dbTotalCount === 'number' && estimatedSheetCount < dbTotalCount)
-
-        if (needsDiffHealing) {
-          const freshIndex =
-            totalAppended > 0
-              ? await getSheetEmployeeIndex(client.sheets, client.spreadsheetId, sheetTitle)
-              : sheetIndex
-          const missingIds = await findMissingEmployeeIds(supabase, freshIndex)
-
-          if (missingIds.length > 0) {
-            const missingEmployees = await fetchEmployeesByIds(supabase, missingIds)
-            const diffRes = await reconcileEmployeesToSheet(missingEmployees, {
+          if (recentEmployees.length > 0) {
+            const recRes = await reconcileEmployeesToSheet(recentEmployees, {
+              spreadsheetId: target.spreadsheetId,
               requestedTitle: sheetTitle,
-              skipIfTimestampMatches: false,
-              existingIndex: freshIndex,
+              skipIfTimestampMatches: true,
+              existingIndex: sheetIndex,
               lockHeld: true,
             })
-            missingSynced = diffRes.appended
-            totalAppended += diffRes.appended
-            totalUpdated += diffRes.updated
+            totalUpdated += recRes.updated
+            totalAppended += recRes.appended
+            totalSkipped += recRes.skipped
+          }
+
+          // ตรวจหาพนักงานตกหล่น (กรณี Sheet มีจำนวนน้อยกว่า DB)
+          let missingSynced = 0
+          const estimatedSheetCount = sheetIndex.uniqueIdCount + totalAppended
+          const needsDiffHealing =
+            forceDiff ||
+            (typeof dbTotalCount === 'number' && estimatedSheetCount < dbTotalCount)
+
+          if (needsDiffHealing) {
+            const freshIndex =
+              totalAppended > 0
+                ? await getSheetEmployeeIndex(client.sheets, target.spreadsheetId, sheetTitle)
+                : sheetIndex
+            const missingIds = await findMissingEmployeeIds(supabase, freshIndex)
+
+            if (missingIds.length > 0) {
+              const missingEmployees = await fetchEmployeesByIds(supabase, missingIds)
+              const diffRes = await reconcileEmployeesToSheet(missingEmployees, {
+                spreadsheetId: target.spreadsheetId,
+                requestedTitle: sheetTitle,
+                skipIfTimestampMatches: false,
+                existingIndex: freshIndex,
+                lockHeld: true,
+              })
+              missingSynced = diffRes.appended
+              totalAppended += diffRes.appended
+              totalUpdated += diffRes.updated
+            }
+          }
+
+          return {
+            label: target.label,
+            spreadsheetId: target.spreadsheetId,
+            totalUpdated,
+            totalAppended,
+            totalSkipped,
+            missingSynced,
+            sheetUniqueIdsBefore: sheetIndex.uniqueIdCount,
+            sheetHealth,
+          }
+        }
+
+        // ซิงค์ชีตหลักก่อนเสมอ
+        const primary = await syncOneTarget(client.targets[0])
+
+        // ซิงค์ชีตที่ 2 (ถ้าตั้ง GOOGLE_SHEET_ID_2 ไว้) แบบแยก Error เพื่อไม่ให้กระทบชีตหลัก
+        const secondaryResults: Array<Record<string, unknown>> = []
+        for (const extraTarget of client.targets.slice(1)) {
+          try {
+            const res = await syncOneTarget(extraTarget)
+            secondaryResults.push(res)
+          } catch (err: any) {
+            console.warn(
+              `[Cron sync ${extraTarget.label} warning] (${extraTarget.spreadsheetId}):`,
+              err?.message || err
+            )
+            secondaryResults.push({
+              label: extraTarget.label,
+              spreadsheetId: extraTarget.spreadsheetId,
+              error: err?.message || String(err),
+            })
           }
         }
 
         return {
-          totalUpdated,
-          totalAppended,
-          totalSkipped,
-          missingSynced,
-          sheetUniqueIdsBefore: sheetIndex.uniqueIdCount,
-          sheetHealth,
+          ...primary,
+          secondaryResults,
         }
       },
       {
@@ -362,6 +395,7 @@ async function handleSync(request: NextRequest) {
       dbTotalCount: dbTotalCount ?? null,
       sheetUniqueIdsBefore: r.sheetUniqueIdsBefore,
       sheetHealth: r.sheetHealth,
+      secondaryResults: r.secondaryResults,
       timestamp: new Date().toISOString(),
     })
   } catch (err: any) {
