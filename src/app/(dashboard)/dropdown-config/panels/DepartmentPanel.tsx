@@ -4,14 +4,16 @@ import { useState, useEffect, useCallback } from 'react'
 import { Pencil, Trash2, Plus, Loader2, X, Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { AuthSession, Department } from '@/types'
+import type { DropdownFeedback } from '../DropdownModals'
 
 interface Props {
   warehouse: string
   session: AuthSession
   onCountChange: (n: number) => void
+  feedback: DropdownFeedback
 }
 
-export function DepartmentPanel({ warehouse, session, onCountChange }: Props) {
+export function DepartmentPanel({ warehouse, session, onCountChange, feedback }: Props) {
   const [items, setItems] = useState<Department[]>([])
   const [loading, setLoading] = useState(true)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -44,50 +46,87 @@ export function DepartmentPanel({ warehouse, session, onCountChange }: Props) {
     if (!newName.trim() || !newShiftName.trim()) return
     setSaving(true)
     setError('')
-    const res = await fetch('/api/dropdown/departments', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ warehouse, type: newType.trim(), name: newName.trim(), shift_name: newShiftName.trim().toUpperCase() }),
-    })
-    const data = await res.json()
-    if (res.ok) {
-      const next = [...items, data.department]
-      setItems(next)
-      onCountChange(next.length)
-      setNewName('')
-      setNewType('')
-      setNewShiftName('')
-    } else {
-      setError(data.error || 'เกิดข้อผิดพลาด')
+    try {
+      const addedName = newName.trim()
+      const addedShift = newShiftName.trim().toUpperCase()
+      const res = await fetch('/api/dropdown/departments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ warehouse, type: newType.trim(), name: addedName, shift_name: addedShift }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        const next = [...items, data.department]
+        setItems(next)
+        onCountChange(next.length)
+        setNewName('')
+        setNewType('')
+        setNewShiftName('')
+        feedback.showSuccess(
+          'เพิ่มแผนกสำเร็จ',
+          `เพิ่มแผนก "${addedName}" (${addedShift}) ในคลัง ${warehouse} เรียบร้อยแล้ว`
+        )
+      } else {
+        const msg = data.error || 'เกิดข้อผิดพลาดในการเพิ่มแผนก'
+        setError(msg)
+        feedback.showError('ไม่สามารถเพิ่มแผนกได้', msg)
+      }
+    } catch {
+      feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   async function handleSaveEdit(id: string) {
     setSaving(true)
-    const res = await fetch(`/api/dropdown/departments/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: editType.trim(), name: editName, shift_name: editShiftName.toUpperCase() }),
-    })
-    const data = await res.json()
-    if (res.ok) {
-      setItems((prev) => prev.map((d) => (d.id === id ? data.department : d)))
-      setEditingId(null)
-    } else {
-      setError(data.error || 'เกิดข้อผิดพลาด')
+    setError('')
+    try {
+      const updatedName = editName.trim()
+      const res = await fetch(`/api/dropdown/departments/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: editType.trim(), name: updatedName, shift_name: editShiftName.trim().toUpperCase() }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setItems((prev) => prev.map((d) => (d.id === id ? data.department : d)))
+        setEditingId(null)
+        feedback.showSuccess('บันทึกการแก้ไขสำเร็จ', `อัปเดตข้อมูลแผนก "${updatedName}" เรียบร้อยแล้ว`)
+      } else {
+        const msg = data.error || 'เกิดข้อผิดพลาดในการแก้ไขแผนก'
+        setError(msg)
+        feedback.showError('ไม่สามารถแก้ไขแผนกได้', msg)
+      }
+    } catch {
+      feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
-  async function handleDelete(id: string, name: string) {
-    if (!confirm(`ลบแผนก "${name}" ออกจากระบบ?`)) return
-    const res = await fetch(`/api/dropdown/departments/${id}`, { method: 'DELETE' })
-    if (res.ok) {
-      const next = items.filter((d) => d.id !== id)
-      setItems(next)
-      onCountChange(next.length)
-    }
+  function handleDelete(id: string, name: string) {
+    feedback.confirmDelete({
+      title: 'ยืนยันการลบแผนก',
+      itemLabel: name,
+      message: `ต้องการลบแผนกนี้ออกจากคลัง ${warehouse} ใช่หรือไม่?`,
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/dropdown/departments/${id}`, { method: 'DELETE' })
+          if (res.ok) {
+            const next = items.filter((d) => d.id !== id)
+            setItems(next)
+            onCountChange(next.length)
+            feedback.showSuccess('ลบแผนกสำเร็จ', `ลบแผนก "${name}" ออกจากระบบเรียบร้อยแล้ว`)
+          } else {
+            const data = await res.json().catch(() => ({}))
+            feedback.showError('ไม่สามารถลบแผนกได้', data.error || 'เกิดข้อผิดพลาดในการลบข้อมูล')
+          }
+        } catch {
+          feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+        }
+      },
+    })
   }
 
   return (

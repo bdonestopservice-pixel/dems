@@ -4,13 +4,15 @@ import { useState, useEffect, useCallback } from 'react'
 import { Pencil, Trash2, Plus, Loader2, X, Check } from 'lucide-react'
 import type { Warehouse } from '@/types'
 import { invalidateWarehousesCache } from '@/components/providers/WarehouseProvider'
+import type { DropdownFeedback } from '../DropdownModals'
 
 interface Props {
   onCountChange: (n: number) => void
   onWarehouseChange: () => void
+  feedback: DropdownFeedback
 }
 
-export function WarehousePanel({ onCountChange, onWarehouseChange }: Props) {
+export function WarehousePanel({ onCountChange, onWarehouseChange, feedback }: Props) {
   const [items, setItems] = useState<Warehouse[]>([])
   const [loading, setLoading] = useState(true)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -37,56 +39,93 @@ export function WarehousePanel({ onCountChange, onWarehouseChange }: Props) {
     if (!newId.trim() || !newName.trim()) return
     setSaving(true)
     setError('')
-    const res = await fetch('/api/warehouses', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: newId.trim(), name: newName.trim() }),
-    })
-    const data = await res.json()
-    if (res.ok) {
-      const next = [...items, data.warehouse]
-      setItems(next)
-      onCountChange(next.length)
-      setNewId('')
-      setNewName('')
-      invalidateWarehousesCache()
-      onWarehouseChange()
-    } else {
-      setError(data.error || 'เกิดข้อผิดพลาด')
+    try {
+      const addedId = newId.trim()
+      const addedName = newName.trim()
+      const res = await fetch('/api/warehouses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: addedId, name: addedName }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        const next = [...items, data.warehouse]
+        setItems(next)
+        onCountChange(next.length)
+        setNewId('')
+        setNewName('')
+        invalidateWarehousesCache()
+        onWarehouseChange()
+        feedback.showSuccess(
+          'เพิ่มคลังสำเร็จ',
+          `เพิ่มคลัง "${addedId} - ${addedName}" เข้าระบบเรียบร้อยแล้ว`
+        )
+      } else {
+        const msg = data.error || 'เกิดข้อผิดพลาดในการเพิ่มคลัง'
+        setError(msg)
+        feedback.showError('ไม่สามารถเพิ่มคลังได้', msg)
+      }
+    } catch {
+      feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   async function handleSaveEdit(id: string) {
     setSaving(true)
-    const res = await fetch(`/api/warehouses/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: editName }),
-    })
-    const data = await res.json()
-    if (res.ok) {
-      setItems((prev) => prev.map((w) => (w.id === id ? data.warehouse : w)))
-      setEditingId(null)
-      invalidateWarehousesCache()
-      onWarehouseChange()
+    setError('')
+    try {
+      const updatedName = editName.trim()
+      const res = await fetch(`/api/warehouses/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: updatedName }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setItems((prev) => prev.map((w) => (w.id === id ? data.warehouse : w)))
+        setEditingId(null)
+        invalidateWarehousesCache()
+        onWarehouseChange()
+        feedback.showSuccess('บันทึกการแก้ไขคลังสำเร็จ', `อัปเดตคลัง "${id} - ${updatedName}" เรียบร้อยแล้ว`)
+      } else {
+        const msg = data.error || 'เกิดข้อผิดพลาดในการแก้ไขคลัง'
+        setError(msg)
+        feedback.showError('ไม่สามารถแก้ไขคลังได้', msg)
+      }
+    } catch {
+      feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
-  async function handleDelete(id: string, name: string) {
-    if (!confirm(`ลบคลัง "${id} - ${name}" ออกจากระบบ?\n\n⚠️ การลบคลังจะส่งผลต่อข้อมูลพนักงาน, กะ, แผนก และ Namelist ทั้งหมดที่ผูกกับคลังนี้`)) return
-    const res = await fetch(`/api/warehouses/${id}`, { method: 'DELETE' })
-    if (res.ok) {
-      const next = items.filter((w) => w.id !== id)
-      setItems(next)
-      onCountChange(next.length)
-      invalidateWarehousesCache()
-      onWarehouseChange()
-    } else {
-      const data = await res.json()
-      alert(data.error || 'ไม่สามารถลบได้')
-    }
+  function handleDelete(id: string, name: string) {
+    feedback.confirmDelete({
+      title: 'ยืนยันการลบคลัง',
+      itemLabel: `${id} - ${name}`,
+      message: 'ต้องการลบคลังนี้ออกจากระบบใช่หรือไม่?',
+      warning: 'การลบคลังจะส่งผลต่อข้อมูลพนักงาน, กะ, แผนก และ Namelist ทั้งหมดที่ผูกกับคลังนี้',
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/warehouses/${id}`, { method: 'DELETE' })
+          if (res.ok) {
+            const next = items.filter((w) => w.id !== id)
+            setItems(next)
+            onCountChange(next.length)
+            invalidateWarehousesCache()
+            onWarehouseChange()
+            feedback.showSuccess('ลบคลังสำเร็จ', `ลบคลัง "${id} - ${name}" ออกจากระบบเรียบร้อยแล้ว`)
+          } else {
+            const data = await res.json().catch(() => ({}))
+            feedback.showError('ไม่สามารถลบคลังได้', data.error || 'ไม่สามารถลบได้')
+          }
+        } catch {
+          feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+        }
+      },
+    })
   }
 
   return (

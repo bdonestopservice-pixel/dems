@@ -5,14 +5,16 @@ import { Pencil, Trash2, Plus, Loader2, X, Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { AuthSession, Shift } from '@/types'
 import { TimePicker24h } from '@/components/ui/TimePicker24h'
+import type { DropdownFeedback } from '../DropdownModals'
 
 interface Props {
   warehouse: string
   session: AuthSession
   onCountChange: (n: number) => void
+  feedback: DropdownFeedback
 }
 
-export function ShiftPanel({ warehouse, session, onCountChange }: Props) {
+export function ShiftPanel({ warehouse, session, onCountChange, feedback }: Props) {
   const [items, setItems] = useState<Shift[]>([])
   const [loading, setLoading] = useState(true)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -45,48 +47,86 @@ export function ShiftPanel({ warehouse, session, onCountChange }: Props) {
     if (!newStart || !newEnd) return
     setSaving(true)
     setError('')
-    const res = await fetch('/api/dropdown/shifts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ warehouse, start_time: newStart, end_time: newEnd, type: newType }),
-    })
-    const data = await res.json()
-    if (res.ok) {
-      const next = [...items, data.shift]
-      setItems(next)
-      onCountChange(next.length)
-      setNewStart('06:00')
-      setNewEnd('18:00')
-      setNewType('D')
-    } else {
-      setError(data.error || 'เกิดข้อผิดพลาด')
+    try {
+      const label = `${newStart}–${newEnd} (${newType})`
+      const res = await fetch('/api/dropdown/shifts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ warehouse, start_time: newStart, end_time: newEnd, type: newType }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        const next = [...items, data.shift]
+        setItems(next)
+        onCountChange(next.length)
+        setNewStart('06:00')
+        setNewEnd('18:00')
+        setNewType('D')
+        feedback.showSuccess(
+          'เพิ่มกะการทำงานสำเร็จ',
+          `เพิ่มกะ "${label}" ในคลัง ${warehouse} เรียบร้อยแล้ว`
+        )
+      } else {
+        const msg = data.error || 'เกิดข้อผิดพลาดในการเพิ่มกะ'
+        setError(msg)
+        feedback.showError('ไม่สามารถเพิ่มกะได้', msg)
+      }
+    } catch {
+      feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   async function handleSaveEdit(id: string) {
     setSaving(true)
-    const res = await fetch(`/api/dropdown/shifts/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ start_time: editStart, end_time: editEnd, type: editType }),
-    })
-    const data = await res.json()
-    if (res.ok) {
-      setItems((prev) => prev.map((s) => (s.id === id ? data.shift : s)))
-      setEditingId(null)
+    setError('')
+    try {
+      const label = `${editStart}–${editEnd} (${editType})`
+      const res = await fetch(`/api/dropdown/shifts/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ start_time: editStart, end_time: editEnd, type: editType }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setItems((prev) => prev.map((s) => (s.id === id ? data.shift : s)))
+        setEditingId(null)
+        feedback.showSuccess('บันทึกการแก้ไขสำเร็จ', `อัปเดตกะการทำงาน "${label}" เรียบร้อยแล้ว`)
+      } else {
+        const msg = data.error || 'เกิดข้อผิดพลาดในการแก้ไขกะ'
+        setError(msg)
+        feedback.showError('ไม่สามารถแก้ไขกะได้', msg)
+      }
+    } catch {
+      feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
-  async function handleDelete(id: string, label: string) {
-    if (!confirm(`ลบกะ "${label}" ออกจากระบบ?`)) return
-    const res = await fetch(`/api/dropdown/shifts/${id}`, { method: 'DELETE' })
-    if (res.ok) {
-      const next = items.filter((s) => s.id !== id)
-      setItems(next)
-      onCountChange(next.length)
-    }
+  function handleDelete(id: string, label: string) {
+    feedback.confirmDelete({
+      title: 'ยืนยันการลบกะการทำงาน',
+      itemLabel: label,
+      message: `ต้องการลบกะการทำงานนี้ออกจากคลัง ${warehouse} ใช่หรือไม่?`,
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/dropdown/shifts/${id}`, { method: 'DELETE' })
+          if (res.ok) {
+            const next = items.filter((s) => s.id !== id)
+            setItems(next)
+            onCountChange(next.length)
+            feedback.showSuccess('ลบกะการทำงานสำเร็จ', `ลบกะ "${label}" ออกจากระบบเรียบร้อยแล้ว`)
+          } else {
+            const data = await res.json().catch(() => ({}))
+            feedback.showError('ไม่สามารถลบกะได้', data.error || 'เกิดข้อผิดพลาดในการลบข้อมูล')
+          }
+        } catch {
+          feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+        }
+      },
+    })
   }
 
   return (

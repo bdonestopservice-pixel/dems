@@ -3,14 +3,16 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Pencil, Trash2, Plus, Loader2, X, Check } from 'lucide-react'
 import type { AuthSession, OaOption } from '@/types'
+import type { DropdownFeedback } from '../DropdownModals'
 
 interface Props {
   warehouse: string
   session: AuthSession
   onCountChange: (n: number) => void
+  feedback: DropdownFeedback
 }
 
-export function OaPanel({ warehouse, session, onCountChange }: Props) {
+export function OaPanel({ warehouse, session, onCountChange, feedback }: Props) {
   const [items, setItems] = useState<OaOption[]>([])
   const [loading, setLoading] = useState(true)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -39,46 +41,84 @@ export function OaPanel({ warehouse, session, onCountChange }: Props) {
     if (!newName.trim()) return
     setSaving(true)
     setError('')
-    const res = await fetch('/api/dropdown/oa-options', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ warehouse, name: newName.trim() }),
-    })
-    const data = await res.json()
-    if (res.ok) {
-      const next = [...items, data.oa_option]
-      setItems(next)
-      onCountChange(next.length + 1)
-      setNewName('')
-    } else {
-      setError(data.error || 'เกิดข้อผิดพลาด')
+    try {
+      const addedName = newName.trim()
+      const res = await fetch('/api/dropdown/oa-options', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ warehouse, name: addedName }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        const next = [...items, data.oa_option]
+        setItems(next)
+        onCountChange(next.length + 1)
+        setNewName('')
+        feedback.showSuccess(
+          'เพิ่มรายการต่างพื้นที่ (OA) สำเร็จ',
+          `เพิ่ม "${addedName}" ในคลัง ${warehouse} เรียบร้อยแล้ว`
+        )
+      } else {
+        const msg = data.error || 'เกิดข้อผิดพลาดในการเพิ่มรายการ'
+        setError(msg)
+        feedback.showError('ไม่สามารถเพิ่มรายการได้', msg)
+      }
+    } catch {
+      feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   async function handleSaveEdit(id: string) {
     setSaving(true)
-    const res = await fetch(`/api/dropdown/oa-options/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: editName }),
-    })
-    const data = await res.json()
-    if (res.ok) {
-      setItems((prev) => prev.map((o) => (o.id === id ? data.oa_option : o)))
-      setEditingId(null)
+    setError('')
+    try {
+      const updatedName = editName.trim()
+      const res = await fetch(`/api/dropdown/oa-options/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: updatedName }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setItems((prev) => prev.map((o) => (o.id === id ? data.oa_option : o)))
+        setEditingId(null)
+        feedback.showSuccess('บันทึกการแก้ไขสำเร็จ', `อัปเดตรายการต่างพื้นที่ "${updatedName}" เรียบร้อยแล้ว`)
+      } else {
+        const msg = data.error || 'เกิดข้อผิดพลาดในการแก้ไขรายการ'
+        setError(msg)
+        feedback.showError('ไม่สามารถแก้ไขรายการได้', msg)
+      }
+    } catch {
+      feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
-  async function handleDelete(id: string, name: string) {
-    if (!confirm(`ลบ "${name}" ออกจากระบบ?`)) return
-    const res = await fetch(`/api/dropdown/oa-options/${id}`, { method: 'DELETE' })
-    if (res.ok) {
-      const next = items.filter((o) => o.id !== id)
-      setItems(next)
-      onCountChange(next.length + 1)
-    }
+  function handleDelete(id: string, name: string) {
+    feedback.confirmDelete({
+      title: 'ยืนยันการลบรายการต่างพื้นที่ (OA)',
+      itemLabel: name,
+      message: `ต้องการลบรายการนี้ออกจากคลัง ${warehouse} ใช่หรือไม่?`,
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/dropdown/oa-options/${id}`, { method: 'DELETE' })
+          if (res.ok) {
+            const next = items.filter((o) => o.id !== id)
+            setItems(next)
+            onCountChange(next.length + 1)
+            feedback.showSuccess('ลบรายการสำเร็จ', `ลบ "${name}" ออกจากระบบเรียบร้อยแล้ว`)
+          } else {
+            const data = await res.json().catch(() => ({}))
+            feedback.showError('ไม่สามารถลบรายการได้', data.error || 'เกิดข้อผิดพลาดในการลบข้อมูล')
+          }
+        } catch {
+          feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+        }
+      },
+    })
   }
 
   return (

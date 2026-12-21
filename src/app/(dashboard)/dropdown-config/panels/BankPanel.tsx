@@ -5,10 +5,12 @@ import { Pencil, Trash2, Plus, Loader2, X, Check } from 'lucide-react'
 import type { Bank, Warehouse as WarehouseType } from '@/types'
 import { broadcastRealtime } from '@/lib/realtime'
 import { cn } from '@/lib/utils'
+import type { DropdownFeedback } from '../DropdownModals'
 
 interface Props {
   warehouses?: WarehouseType[]
   onCountChange: (n: number) => void
+  feedback: DropdownFeedback
 }
 
 const DEFAULT_WAREHOUSES: WarehouseType[] = [
@@ -21,7 +23,7 @@ const DEFAULT_WAREHOUSES: WarehouseType[] = [
 ]
 
 
-export function BankPanel({ warehouses: initialWarehouses, onCountChange }: Props) {
+export function BankPanel({ warehouses: initialWarehouses, onCountChange, feedback }: Props) {
   const [items, setItems] = useState<Bank[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -125,12 +127,14 @@ export function BankPanel({ warehouses: initialWarehouses, onCountChange }: Prop
     setSaving(true)
     setError('')
     try {
+      const addedName = newName.trim()
+      const addedCode = newCode.trim()
       const res = await fetch('/api/dropdown/banks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: newName.trim(),
-          code: newCode.trim(),
+          name: addedName,
+          code: addedCode,
           warehouses: newWarehouses,
         }),
       })
@@ -143,11 +147,19 @@ export function BankPanel({ warehouses: initialWarehouses, onCountChange }: Prop
         setNewCode('')
         setNewWarehouses([...allWarehouseIds])
         broadcastRealtime('dropdown-updated', { type: 'banks' })
+        feedback.showSuccess(
+          'เพิ่มธนาคารสำเร็จ',
+          `เพิ่มธนาคาร "${addedCode} ${addedName}" เข้าระบบเรียบร้อยแล้ว`
+        )
       } else {
-        setError(data.error || 'เกิดข้อผิดพลาดในการเพิ่มธนาคาร')
+        const msg = data.error || 'เกิดข้อผิดพลาดในการเพิ่มธนาคาร'
+        setError(msg)
+        feedback.showError('ไม่สามารถเพิ่มธนาคารได้', msg)
       }
     } catch (err: any) {
-      setError(err?.message || 'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ')
+      const msg = err?.message || 'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ'
+      setError(msg)
+      feedback.showError('เกิดข้อผิดพลาด', msg)
     } finally {
       setSaving(false)
     }
@@ -188,12 +200,14 @@ export function BankPanel({ warehouses: initialWarehouses, onCountChange }: Prop
     setSaving(true)
     setError('')
     try {
+      const updatedName = editName.trim()
+      const updatedCode = editCode.trim()
       const res = await fetch(`/api/dropdown/banks/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: editName.trim(),
-          code: editCode.trim(),
+          name: updatedName,
+          code: updatedCode,
           warehouses: editWarehouses,
         }),
       })
@@ -202,30 +216,48 @@ export function BankPanel({ warehouses: initialWarehouses, onCountChange }: Prop
         setItems((prev) => prev.map((b) => (b.id === id ? data.bank : b)))
         cancelEdit()
         broadcastRealtime('dropdown-updated', { type: 'banks' })
+        feedback.showSuccess(
+          'บันทึกการแก้ไขธนาคารสำเร็จ',
+          `อัปเดต "${updatedCode} ${updatedName}" เรียบร้อยแล้ว`
+        )
       } else {
-        setError(data.error || 'เกิดข้อผิดพลาดในการบันทึก')
+        const msg = data.error || 'เกิดข้อผิดพลาดในการบันทึก'
+        setError(msg)
+        feedback.showError('ไม่สามารถแก้ไขธนาคารได้', msg)
       }
     } catch (err: any) {
-      setError(err?.message || 'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ')
+      const msg = err?.message || 'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ'
+      setError(msg)
+      feedback.showError('เกิดข้อผิดพลาด', msg)
     } finally {
       setSaving(false)
     }
   }
 
   // ลบธนาคาร
-  async function handleDelete(id: string, name: string) {
-    if (!confirm(`ลบธนาคาร "${name}" ออกจากระบบ?`)) return
-    try {
-      const res = await fetch(`/api/dropdown/banks/${id}`, { method: 'DELETE' })
-      if (res.ok) {
-        const next = items.filter((b) => b.id !== id)
-        setItems(next)
-        onCountChange(next.length)
-        broadcastRealtime('dropdown-updated', { type: 'banks' })
-      }
-    } catch (err) {
-      console.error(err)
-    }
+  function handleDelete(id: string, name: string) {
+    feedback.confirmDelete({
+      title: 'ยืนยันการลบธนาคาร',
+      itemLabel: name,
+      message: 'ต้องการลบรายชื่อธนาคารนี้ออกจากระบบใช่หรือไม่?',
+      onConfirm: async () => {
+        try {
+          const res = await fetch(`/api/dropdown/banks/${id}`, { method: 'DELETE' })
+          if (res.ok) {
+            const next = items.filter((b) => b.id !== id)
+            setItems(next)
+            onCountChange(next.length)
+            broadcastRealtime('dropdown-updated', { type: 'banks' })
+            feedback.showSuccess('ลบธนาคารสำเร็จ', `ลบธนาคาร "${name}" ออกจากระบบเรียบร้อยแล้ว`)
+          } else {
+            const data = await res.json().catch(() => ({}))
+            feedback.showError('ไม่สามารถลบธนาคารได้', data.error || 'เกิดข้อผิดพลาดในการลบข้อมูล')
+          }
+        } catch {
+          feedback.showError('เกิดข้อผิดพลาด', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้')
+        }
+      },
+    })
   }
 
   return (

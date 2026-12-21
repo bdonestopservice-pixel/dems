@@ -23,6 +23,12 @@ import { OaPanel } from './panels/OaPanel'
 import { WorkStatusPanel } from './panels/WorkStatusPanel'
 import { BankPanel } from './panels/BankPanel'
 import { WarehousePanel } from './panels/WarehousePanel'
+import {
+  DropdownModals,
+  type DropdownFeedback,
+  type FeedbackModalState,
+  type DeleteConfirmState,
+} from './DropdownModals'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type CategoryId = 'departments' | 'shifts' | 'oa_options' | 'work_statuses' | 'banks' | 'warehouses'
@@ -61,6 +67,29 @@ export function DropdownConfigClient({ session }: Props) {
   const [warehouses, setWarehouses] = useState<WarehouseType[]>(cachedWarehouses)
   const [counts, setCounts] = useState<Partial<Record<CategoryId, number>>>({})
   const [showWarehousePicker, setShowWarehousePicker] = useState(false)
+  const [feedbackModal, setFeedbackModal] = useState<FeedbackModalState | null>(null)
+  const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
+  const feedback: DropdownFeedback = useMemo(
+    () => ({
+      showSuccess: (title, message) => setFeedbackModal({ type: 'success', title, message }),
+      showError: (title, message) => setFeedbackModal({ type: 'error', title, message }),
+      confirmDelete: (opts) => setDeleteConfirm(opts),
+    }),
+    []
+  )
+
+  const handleExecuteDelete = useCallback(async () => {
+    if (!deleteConfirm) return
+    setDeleting(true)
+    try {
+      await deleteConfirm.onConfirm()
+    } finally {
+      setDeleting(false)
+      setDeleteConfirm(null)
+    }
+  }, [deleteConfirm])
 
   // Sync warehouses from cache
   useEffect(() => {
@@ -362,6 +391,7 @@ export function DropdownConfigClient({ session }: Props) {
                 warehouse={selectedWarehouse}
                 session={session}
                 onCountChange={(n) => updateCategoryCount('departments', n)}
+                feedback={feedback}
               />
             )}
             {selectedCategory === 'shifts' && (
@@ -369,6 +399,7 @@ export function DropdownConfigClient({ session }: Props) {
                 warehouse={selectedWarehouse}
                 session={session}
                 onCountChange={(n) => updateCategoryCount('shifts', n)}
+                feedback={feedback}
               />
             )}
             {selectedCategory === 'oa_options' && (
@@ -376,18 +407,21 @@ export function DropdownConfigClient({ session }: Props) {
                 warehouse={selectedWarehouse}
                 session={session}
                 onCountChange={(n) => updateCategoryCount('oa_options', n)}
+                feedback={feedback}
               />
             )}
             {selectedCategory === 'work_statuses' && (
               <WorkStatusPanel
                 session={session}
                 onCountChange={(n) => updateCategoryCount('work_statuses', n)}
+                feedback={feedback}
               />
             )}
             {selectedCategory === 'banks' && session.role === 'super_admin' && (
               <BankPanel
                 warehouses={warehouses}
                 onCountChange={(n) => updateCategoryCount('banks', n)}
+                feedback={feedback}
               />
             )}
             {selectedCategory === 'warehouses' && session.role === 'super_admin' && (
@@ -396,11 +430,22 @@ export function DropdownConfigClient({ session }: Props) {
                 onWarehouseChange={() => {
                   refreshWarehouses()
                 }}
+                feedback={feedback}
               />
             )}
           </div>
         </div>
       </div>
+
+      {/* Modals แจ้งเตือนเพิ่ม/แก้ไข/ยืนยันการลบ */}
+      <DropdownModals
+        feedback={feedbackModal}
+        onCloseFeedback={() => setFeedbackModal(null)}
+        deleteConfirm={deleteConfirm}
+        deleting={deleting}
+        onCancelDelete={() => setDeleteConfirm(null)}
+        onExecuteDelete={handleExecuteDelete}
+      />
     </div>
   )
 }
