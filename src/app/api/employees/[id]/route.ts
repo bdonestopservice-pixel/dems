@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { verifySession } from '@/lib/auth/session'
-import { parseDobInput, validateThaiCitizenId } from '@/lib/utils'
+import { parseDobInput, validateThaiCitizenId, normalizeIsoDate } from '@/lib/utils'
 import { scheduleEmployeeSheetSync } from '@/lib/google-sheets'
 import { recordAuditLog, buildFieldChanges } from '@/lib/audit-log'
 
@@ -152,11 +152,33 @@ export async function PUT(
       }
     }
 
-    // ตรวจสอบอายุต่ำกว่า 18 ปี
-    const dobCheck = parseDobInput(body.dob)
+    // ตรวจสอบความถูกต้องของวันเกิดและอายุต่ำกว่า 18 ปี
+    const normalizedDob = normalizeIsoDate(body.dob, { minYear: 1900, maxYear: new Date().getFullYear() })
+    if (!normalizedDob) {
+      return NextResponse.json(
+        { error: 'รูปแบบวันเดือนปีเกิดไม่ถูกต้อง (กรุณากรอก วว/ดด/ปปปป พ.ศ. เช่น 24/12/2540)' },
+        { status: 400 }
+      )
+    }
+    const dobCheck = parseDobInput(normalizedDob)
     if (dobCheck.isUnder18) {
       return NextResponse.json(
         { error: `อายุพนักงานต้องไม่ต่ำกว่า 18 ปีบริบูรณ์ (ปัจจุบันอายุ ${dobCheck.age} ปี)` },
+        { status: 400 }
+      )
+    }
+    if (dobCheck.error || !dobCheck.birthDate) {
+      return NextResponse.json(
+        { error: dobCheck.error || 'วันเดือนปีเกิดไม่ถูกต้อง' },
+        { status: 400 }
+      )
+    }
+
+    // ตรวจสอบความถูกต้องของวันที่เริ่มงาน
+    const normalizedStartDate = normalizeIsoDate(body.start_date, { minYear: 1990, maxYear: 2100 })
+    if (!normalizedStartDate) {
+      return NextResponse.json(
+        { error: 'รูปแบบวันที่เริ่มงานไม่ถูกต้อง (กรุณากรอก วว/ดด/ปปปป ค.ศ. เช่น 21/12/2026)' },
         { status: 400 }
       )
     }
@@ -199,9 +221,9 @@ export async function PUT(
       gender: body.gender,
       first_name_en: body.first_name_en.trim(),
       last_name_en: body.last_name_en.trim(),
-      dob: body.dob,
+      dob: normalizedDob,
       warehouse: body.warehouse,
-      start_date: body.start_date,
+      start_date: normalizedStartDate,
       phone: cleanPhone,
       ops_id: body.ops_id?.trim() || null,
       ops_hub: body.ops_hub?.trim() || null,

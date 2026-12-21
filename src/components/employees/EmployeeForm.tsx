@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft, Loader2, Save, X, AlertCircle, Check, Calendar } from 'lucide-react'
-import { cn, getInitials, validateThaiCitizenId, parseDobInput, formatDobInput } from '@/lib/utils'
+import { cn, getInitials, validateThaiCitizenId, parseDobInput, formatDobInput, normalizeIsoDate } from '@/lib/utils'
 import { broadcastRealtime } from '@/lib/realtime'
 import { useRealtimeListener, useRealtimeSession } from '@/components/providers/RealtimeProvider'
 import { useWarehouses } from '@/components/providers/WarehouseProvider'
@@ -38,30 +38,12 @@ function isoToThaiDisplayDate(isoStr?: string, isBuddhistYear = false): string {
   return isoStr
 }
 
-// Convert DD/MM/YYYY to YYYY-MM-DD
+// Convert DD/MM/YYYY to YYYY-MM-DD (คืน '' หากวันที่ไม่ถูกต้อง ป้องกันค่า "0-01-01" หลุดเข้า Postgres)
 function thaiDisplayToIsoDate(displayStr?: string, isBuddhistYear = false): string {
   if (!displayStr) return ''
-  // Allow DD/MM/YYYY or DD-MM-YYYY or YYYY-MM-DD
-  if (displayStr.includes('-') && displayStr.split('-')[0].length === 4) {
-    const [y, m, d] = displayStr.split('-')
-    let year = parseInt(y, 10)
-    if (isBuddhistYear && year > 2400) {
-      year -= 543
-    }
-    return `${year}-${m}-${d}`
-  }
-  const clean = displayStr.replace(/[^0-9/]/g, '')
-  const parts = clean.split('/')
-  if (parts.length === 3) {
-    const d = parts[0].padStart(2, '0')
-    const m = parts[1].padStart(2, '0')
-    let y = parseInt(parts[2], 10)
-    if (isBuddhistYear && y > 2400) {
-      y = y - 543
-    }
-    return `${y}-${m}-${d}`
-  }
-  return displayStr
+  const maxYear = isBuddhistYear ? new Date().getFullYear() : 2100
+  const normalized = normalizeIsoDate(displayStr, { minYear: 1900, maxYear })
+  return normalized || ''
 }
 
 function getTodayIsoDate(): string {
@@ -477,9 +459,20 @@ export function EmployeeForm({ initialData, mode, session: propSession }: Employ
         return
       }
 
-      // Convert date strings
+      // Convert & strictly validate date strings before sending to API
       const isoDob = thaiDisplayToIsoDate(formData.dob, true)
+      if (!isoDob || !dobInfo.birthDate) {
+        setError('วันเดือนปีเกิดไม่ถูกต้อง กรุณากรอกเป็น วว/ดด/ปปปป (พ.ศ.) เช่น 24/12/2540')
+        setSaving(false)
+        return
+      }
+
       const isoStartDate = thaiDisplayToIsoDate(formData.start_date, false)
+      if (!isoStartDate) {
+        setError('วันที่เริ่มงานไม่ถูกต้อง กรุณากรอกเป็น วว/ดด/ปปปป (ค.ศ.) เช่น 21/12/2026')
+        setSaving(false)
+        return
+      }
 
       const payload = {
         ...formData,

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { verifySession } from '@/lib/auth/session'
-import { validateThaiCitizenId, parseDobInput } from '@/lib/utils'
+import { validateThaiCitizenId, parseDobInput, normalizeIsoDate } from '@/lib/utils'
 import { scheduleEmployeeSheetSync } from '@/lib/google-sheets'
 import { recordAuditLog } from '@/lib/audit-log'
 
@@ -65,7 +65,10 @@ export async function GET(request: NextRequest) {
     }
 
     if (startDate) {
-      q = q.eq('start_date', startDate)
+      const normalizedFilterDate = normalizeIsoDate(startDate)
+      if (normalizedFilterDate) {
+        q = q.eq('start_date', normalizedFilterDate)
+      }
     }
 
     if (status === 'active') {
@@ -317,11 +320,33 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // ตรวจสอบอายุต่ำกว่า 18 ปี
-    const dobCheck = parseDobInput(dob)
+    // ตรวจสอบความถูกต้องของวันเกิดและอายุต่ำกว่า 18 ปี
+    const normalizedDob = normalizeIsoDate(dob, { minYear: 1900, maxYear: new Date().getFullYear() })
+    if (!normalizedDob) {
+      return NextResponse.json(
+        { error: 'รูปแบบวันเดือนปีเกิดไม่ถูกต้อง (กรุณากรอก วว/ดด/ปปปป พ.ศ. เช่น 24/12/2540)' },
+        { status: 400 }
+      )
+    }
+    const dobCheck = parseDobInput(normalizedDob)
     if (dobCheck.isUnder18) {
       return NextResponse.json(
         { error: `อายุพนักงานต้องไม่ต่ำกว่า 18 ปีบริบูรณ์ (ปัจจุบันอายุ ${dobCheck.age} ปี)` },
+        { status: 400 }
+      )
+    }
+    if (dobCheck.error || !dobCheck.birthDate) {
+      return NextResponse.json(
+        { error: dobCheck.error || 'วันเดือนปีเกิดไม่ถูกต้อง' },
+        { status: 400 }
+      )
+    }
+
+    // ตรวจสอบความถูกต้องของวันที่เริ่มงาน
+    const normalizedStartDate = normalizeIsoDate(start_date, { minYear: 1990, maxYear: 2100 })
+    if (!normalizedStartDate) {
+      return NextResponse.json(
+        { error: 'รูปแบบวันที่เริ่มงานไม่ถูกต้อง (กรุณากรอก วว/ดด/ปปปป ค.ศ. เช่น 21/12/2026)' },
         { status: 400 }
       )
     }
@@ -414,9 +439,9 @@ export async function POST(request: NextRequest) {
       gender,
       first_name_en: first_name_en.trim(),
       last_name_en: last_name_en.trim(),
-      dob,
+      dob: normalizedDob,
       warehouse,
-      start_date,
+      start_date: normalizedStartDate,
       phone: cleanPhone,
       ops_id: ops_id?.trim() || null,
       ops_hub: ops_hub?.trim() || null,

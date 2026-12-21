@@ -4,6 +4,7 @@ import { verifySession } from '@/lib/auth/session'
 import { getLiveUserWarehouses, hasWarehouseAccess } from '@/lib/auth/warehouse-auth'
 import { recordAuditLog } from '@/lib/audit-log'
 import { compareWorkdayShift } from '@/lib/namelist'
+import { normalizeIsoDate } from '@/lib/utils'
 import type { Plan } from '@/types'
 
 export const dynamic = 'force-dynamic'
@@ -74,11 +75,19 @@ export async function GET(request: NextRequest) {
 
   // Apply date filters & limits
   if (date && date !== 'all') {
-    query = query.eq('date', date)
+    const validDate = normalizeIsoDate(date)
+    if (!validDate) {
+      return NextResponse.json({ error: 'รูปแบบวันที่ไม่ถูกต้อง (ต้องเป็น YYYY-MM-DD)' }, { status: 400 })
+    }
+    query = query.eq('date', validDate)
     query = query.order('date', { ascending: true }).order('created_at', { ascending: false })
   } else {
     if (dateFrom) {
-      query = query.gte('date', dateFrom)
+      const validFrom = normalizeIsoDate(dateFrom)
+      if (!validFrom) {
+        return NextResponse.json({ error: 'รูปแบบวันที่เริ่มต้นไม่ถูกต้อง (ต้องเป็น YYYY-MM-DD)' }, { status: 400 })
+      }
+      query = query.gte('date', validFrom)
     } else {
       // ป้องกัน unbounded query: ค่าเริ่มต้นย้อนหลัง 30 วัน เมื่อไม่ได้ระบุวันที่
       const d = new Date()
@@ -90,7 +99,11 @@ export async function GET(request: NextRequest) {
     }
 
     if (dateTo) {
-      query = query.lte('date', dateTo)
+      const validTo = normalizeIsoDate(dateTo)
+      if (!validTo) {
+        return NextResponse.json({ error: 'รูปแบบวันที่สิ้นสุดไม่ถูกต้อง (ต้องเป็น YYYY-MM-DD)' }, { status: 400 })
+      }
+      query = query.lte('date', validTo)
     }
 
     // เมื่อดูหลายวัน/ทุกวัน ให้เรียงตามวันที่ล่าสุดก่อน

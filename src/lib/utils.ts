@@ -100,6 +100,55 @@ export function validateThaiCitizenId(id: string | null | undefined): boolean {
   return checkDigit === parseInt(clean[12], 10)
 }
 
+/**
+ * แปลงและตรวจสอบความถูกต้องของวันที่ (รองรับ YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY, พ.ศ./ค.ศ.)
+ * คืนค่าเป็น YYYY-MM-DD (ค.ศ.) ที่ถูกต้องตามปฏิทินจริง หรือ null หากวันที่ผิดรูปแบบ/ปีเป็น 0/ไม่มีอยู่จริง
+ */
+export function normalizeIsoDate(
+  text?: string | null,
+  opts?: { minYear?: number; maxYear?: number }
+): string | null {
+  if (!text || typeof text !== 'string') return null
+  const clean = text.trim()
+  if (!clean) return null
+
+  const minYear = opts?.minYear ?? 1900
+  const maxYear = opts?.maxYear ?? 2100
+
+  let y = 0
+  let m = 0
+  let d = 0
+
+  const isoMatch = clean.match(/^(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,2})$/)
+  const dmyMatch = clean.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/)
+
+  if (dmyMatch && !/^\d{4}[-/.]/.test(clean)) {
+    d = parseInt(dmyMatch[1], 10)
+    m = parseInt(dmyMatch[2], 10)
+    y = parseInt(dmyMatch[3], 10)
+  } else if (isoMatch && isoMatch[1].length === 4) {
+    y = parseInt(isoMatch[1], 10)
+    m = parseInt(isoMatch[2], 10)
+    d = parseInt(isoMatch[3], 10)
+  } else {
+    return null
+  }
+
+  if (y > 2400) {
+    y -= 543
+  }
+
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return null
+  if (y < minYear || y > maxYear || m < 1 || m > 12 || d < 1 || d > 31) return null
+
+  const dt = new Date(y, m - 1, d)
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) {
+    return null
+  }
+
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}
+
 export interface DobParseResult {
   birthDate: Date | null
   age: number | null
@@ -144,6 +193,16 @@ export function parseDobInput(text?: string | null): DobParseResult {
   }
 
   if (!d || !m || !y) {
+    // กรณีผู้ใช้กรอกครบ 3 ส่วนแล้วแต่มีค่า 0 (เช่น 01/01/0000 หรือ 00/01/2540) ให้แจ้ง error ทันที
+    const parts = clean.split(/[\s/.-]+/).filter(Boolean)
+    if (parts.length === 3 && (parts[2].length === 4 || y === 0 && /^0+$/.test(parts[2]))) {
+      return {
+        birthDate: null,
+        age: null,
+        isUnder18: false,
+        error: 'วันเดือนปีเกิดไม่ถูกต้อง (กรุณากรอก วว/ดด/ปปปป พ.ศ. เช่น 24/12/2540)',
+      }
+    }
     return { birthDate: null, age: null, isUnder18: false }
   }
 
@@ -156,6 +215,16 @@ export function parseDobInput(text?: string | null): DobParseResult {
       y = 2500 + y - 543
     } else {
       y = 2000 + y
+    }
+  }
+
+  // ตรวจสอบช่วงปีที่สมเหตุสมผล (ป้องกันปี 0, ปี 543, หรือปี ค.ศ. < 1900 หลุดเข้าฐานข้อมูล)
+  if (y < 1900) {
+    return {
+      birthDate: null,
+      age: null,
+      isUnder18: false,
+      error: 'ปีเกิดไม่ถูกต้อง (กรุณากรอกปี พ.ศ. 4 หลัก เช่น 2540)',
     }
   }
 
