@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { verifySession } from '@/lib/auth/session'
-import { reconcileEmployeesToSheet } from '@/lib/google-sheets'
+import {
+  reconcileEmployeesToSheet,
+  getEffectiveSheetSyncMode,
+} from '@/lib/google-sheets'
 import type { Employee } from '@/types'
 
 export const dynamic = 'force-dynamic'
@@ -56,6 +59,22 @@ export async function POST(request: NextRequest) {
 
     if (!isAuthorized) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    // หากอยู่ในโหมด Batch (ตั้ง GOOGLE_SHEETS_SYNC_MODE=batch หรือมีตั้งแต่ 5 ชีตขึ้นไป)
+    // ให้พักการยิงสดรายคน แล้วปล่อยให้ Cron (/api/cron/sync-sheets ทุก 5 นาที) รวบซิงค์แบบ Batch Parallel ทีเดียว
+    const forceImmediate = request.nextUrl.searchParams.get('immediate') === 'true'
+    if (!forceImmediate && getEffectiveSheetSyncMode() === 'batch') {
+      return NextResponse.json(
+        {
+          success: true,
+          mode: 'batch',
+          deferredToCron: true,
+          message: 'Deferred to 5-minute batch cron sync to optimize Google Sheets API quota for multi-sheet scale.',
+          timestamp: new Date().toISOString(),
+        },
+        { status: 202 }
+      )
     }
 
     let body: any = {}
@@ -163,10 +182,12 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      mode: 'realtime',
       checked: employeesToSync.length,
       updated: result.updated,
       appended: result.appended,
       skipped: result.skipped,
+      sheetResults: result.sheetResults,
       timestamp: new Date().toISOString(),
     })
   } catch (err: any) {

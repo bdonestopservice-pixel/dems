@@ -3,6 +3,7 @@ import { after } from 'next/server'
 import type { Employee } from '@/types'
 import {
   withGoogleSheetsSyncLock,
+  getSheetLockKey,
   GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY,
 } from '@/lib/google-sheets-lock'
 
@@ -69,12 +70,66 @@ export interface SpreadsheetHealth {
   nearLimitWarning: boolean
 }
 
+/**
+ * จำนวนชีตสูงสุดที่อนุญาตให้ซิงค์พร้อมกันในคราวเดียว (กันชน Rate Limit ของ Google API และคุมเวลาไม่ให้เกิน Vercel Timeout)
+ */
+export const GOOGLE_SHEETS_PARALLEL_CONCURRENCY = 4
+
+/**
+ * โหมดการซิงค์ Google Sheets:
+ * - 'realtime': ซิงค์ทันทีผ่าน Webhook (ทางเดียว ไม่ยิงซ้อนจากหน้าเว็บเมื่อตั้ง SUPABASE_WEBHOOK_SECRET) + Cron ทุก 5 นาที
+ * - 'batch': พักการยิงสดรายคน แล้วให้ Cron (/api/cron/sync-sheets ทุก 5 นาที) รวบซิงค์เป็นชุดแบบ Parallel
+ * ค่าเริ่มต้น: ใช้ 'batch' อัตโนมัติเมื่อมีตั้งแต่ 5 ชีตขึ้นไป, และใช้ 'realtime' เมื่อมี 1–4 ชีต
+ */
+export function getEffectiveSheetSyncMode(targetCount?: number): 'realtime' | 'batch' {
+  const explicit = process.env.GOOGLE_SHEETS_SYNC_MODE?.trim().toLowerCase()
+  if (explicit === 'batch' || explicit === 'cron') return 'batch'
+  if (explicit === 'realtime' || explicit === 'live') return 'realtime'
+  const count = targetCount ?? getConfiguredSheetTargets().length
+  return count >= 5 ? 'batch' : 'realtime'
+}
+
+/**
+ * รันงานแบบขนานโดยจำกัดจำนวนพร้อมกัน (Worker Pool) เพื่อความเร็วและปลอดภัยต่อ Rate Limit
+ */
+export async function runWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  const limit = Math.max(1, Math.min(concurrency, items.length || 1))
+  let nextIndex = 0
+
+  async function runWorker() {
+    while (true) {
+      const idx = nextIndex++
+      if (idx >= items.length) break
+      results[idx] = await worker(items[idx], idx)
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => runWorker()))
+  return results
+}
+
+export interface SheetSyncTargetResult {
+  label: string
+  spreadsheetId: string
+  updated: number
+  appended: number
+  skipped: number
+  busy?: boolean
+  error?: string
+}
+
 export interface ReconcileResult {
   updated: number
   appended: number
   skipped: number
   busy?: boolean
   sheetIndex: SheetEmployeeIndex | null
+  sheetResults?: SheetSyncTargetResult[]
 }
 
 function isRetryableGoogleError(err: any): boolean {
@@ -775,10 +830,10 @@ async function reconcileSingleSheet(
 }
 
 /**
- * Reconcile พนักงานหลายคนพร้อมกันแบบ Batch ภายใต้ Distributed Sync Lock (กันแถวเบิ้ลข้าม Instance 100%)
- * - รองรับทั้งชีตหลัก (GOOGLE_SHEET_ID) และชีตสำรอง/ที่ 2 (GOOGLE_SHEET_ID_2) อัตโนมัติ
- * - หากระบุ options.spreadsheetId จะซิงค์เฉพาะไฟล์นั้น (ใช้ใน Cron ที่วนทีละไฟล์)
- * - หากไม่ได้ระบุ จะซิงค์ทุกไฟล์ที่ตั้งค่าไว้ โดยแยก Error ของชีตที่ 2 ออกจากชีตหลัก
+ * Reconcile พนักงานหลายคนพร้อมกันแบบ Batch ภายใต้ Distributed Sync Lock แยกรายชีต (กันแถวเบิ้ลข้าม Instance 100%)
+ * - รองรับชีตหลัก (GOOGLE_SHEET_ID) และชีตเสริมสูงสุด 10 ชีต (GOOGLE_SHEET_ID_2..10)
+ * - ซิงค์หลายชีตพร้อมกันแบบ Parallel (ทีละ GOOGLE_SHEETS_PARALLEL_CONCURRENCY ชีต) พร้อม Lock แยกแต่ละชีต
+ * - หากชีตใดชีตหนึ่งมีปัญหา จะไม่กระทบการซิงค์ของชีตอื่น
  */
 export async function reconcileEmployeesToSheet(
   employees: Employee[],
@@ -787,7 +842,7 @@ export async function reconcileEmployeesToSheet(
     requestedTitle?: string
     skipIfTimestampMatches?: boolean
     existingIndex?: SheetEmployeeIndex
-    /** true เมื่อผู้เรียกถือ Distributed Lock อยู่แล้ว (เช่น /api/cron/sync-sheets) */
+    /** true เมื่อผู้เรียกถือ Distributed Lock ของชีตนั้นอยู่แล้ว (เช่น /api/cron/sync-sheets) */
     lockHeld?: boolean
     maxLockWaitMs?: number
   }
@@ -802,60 +857,105 @@ export async function reconcileEmployeesToSheet(
     return { updated: 0, appended: 0, skipped: 0, sheetIndex: options?.existingIndex || null }
   }
 
-  const runCore = async (): Promise<ReconcileResult> => {
-    const { sheets, targets } = client
+  const { sheets, targets } = client
 
-    // กรณีระบุไฟล์ปลายทางเจาะจง (เช่น Cron วนทีละไฟล์)
-    if (options?.spreadsheetId) {
-      return reconcileSingleSheet(sheets, options.spreadsheetId, employees, options)
+  // กรณีระบุไฟล์ปลายทางเจาะจง (เช่น Cron ซิงค์รายชีต)
+  if (options?.spreadsheetId) {
+    const runSingle = () =>
+      reconcileSingleSheet(sheets, options.spreadsheetId!, employees, options)
+
+    if (options.lockHeld) {
+      return runSingle()
     }
 
-    // กรณีปกติ: ซิงค์ชีตหลักก่อน แล้วตามด้วยชีตที่ 2 (ถ้าตั้ง GOOGLE_SHEET_ID_2 ไว้)
-    const primaryTarget = targets[0]
-    const primaryResult = await reconcileSingleSheet(
-      sheets,
-      primaryTarget.spreadsheetId,
-      employees,
-      {
-        requestedTitle: options?.requestedTitle || primaryTarget.tabName,
-        skipIfTimestampMatches: options?.skipIfTimestampMatches,
-        existingIndex: options?.existingIndex,
-      }
-    )
+    const locked = await withGoogleSheetsSyncLock(runSingle, {
+      lockKey: getSheetLockKey(options.spreadsheetId),
+      ttlSeconds: 45,
+      maxWaitMs: options.maxLockWaitMs ?? 20_000,
+      onBusy: 'skip',
+    })
 
-    for (const extraTarget of targets.slice(1)) {
-      try {
-        await reconcileSingleSheet(sheets, extraTarget.spreadsheetId, employees, {
-          requestedTitle: extraTarget.tabName,
+    if (!locked.executed) {
+      return { updated: 0, appended: 0, skipped: employees.length, busy: true, sheetIndex: null }
+    }
+    return locked.result
+  }
+
+  // กรณีซิงค์ทุกชีตที่ตั้งค่าไว้: รันแบบ Parallel (สูงสุด 4 ชีตพร้อมกัน) โดยแยก Lock รายชีต
+  let primaryResult: ReconcileResult | null = null
+
+  const sheetResults = await runWithConcurrency(
+    targets,
+    GOOGLE_SHEETS_PARALLEL_CONCURRENCY,
+    async (target, idx): Promise<SheetSyncTargetResult> => {
+      const isPrimary = idx === 0
+      const runTarget = () =>
+        reconcileSingleSheet(sheets, target.spreadsheetId, employees, {
+          requestedTitle: (isPrimary ? options?.requestedTitle : undefined) || target.tabName,
           skipIfTimestampMatches: options?.skipIfTimestampMatches,
+          existingIndex: isPrimary ? options?.existingIndex : undefined,
         })
+
+      try {
+        const res = options?.lockHeld
+          ? await runTarget()
+          : await (async () => {
+              const locked = await withGoogleSheetsSyncLock(runTarget, {
+                lockKey: getSheetLockKey(target.spreadsheetId),
+                ttlSeconds: 45,
+                maxWaitMs: options?.maxLockWaitMs ?? 20_000,
+                onBusy: 'skip',
+              })
+              if (!locked.executed) {
+                return {
+                  updated: 0,
+                  appended: 0,
+                  skipped: employees.length,
+                  busy: true,
+                  sheetIndex: null,
+                } as ReconcileResult
+              }
+              return locked.result
+            })()
+
+        if (isPrimary) primaryResult = res
+        return {
+          label: target.label,
+          spreadsheetId: target.spreadsheetId,
+          updated: res.updated,
+          appended: res.appended,
+          skipped: res.skipped,
+          busy: res.busy,
+        }
       } catch (err: any) {
         console.warn(
-          `[Google Sheets ${extraTarget.label} sync warning] (${extraTarget.spreadsheetId}):`,
+          `[Google Sheets ${target.label} sync warning] (${target.spreadsheetId}):`,
           err?.message || err
         )
+        return {
+          label: target.label,
+          spreadsheetId: target.spreadsheetId,
+          updated: 0,
+          appended: 0,
+          skipped: employees.length,
+          error: err?.message || String(err),
+        }
       }
     }
+  )
 
-    return primaryResult
+  const base = primaryResult || {
+    updated: 0,
+    appended: 0,
+    skipped: employees.length,
+    busy: sheetResults.every((r) => r.busy),
+    sheetIndex: null,
   }
 
-  if (options?.lockHeld) {
-    return runCore()
+  return {
+    ...base,
+    sheetResults,
   }
-
-  const locked = await withGoogleSheetsSyncLock(runCore, {
-    lockKey: GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY,
-    ttlSeconds: 45,
-    maxWaitMs: options?.maxLockWaitMs ?? 20_000,
-    onBusy: 'skip',
-  })
-
-  if (!locked.executed) {
-    return { updated: 0, appended: 0, skipped: employees.length, busy: true, sheetIndex: null }
-  }
-
-  return locked.result
 }
 
 /**
@@ -888,13 +988,26 @@ export async function updateEmployeeInSheet(emp: Employee, requestedTitle?: stri
 
 /**
  * 3. สั่งซิงค์พนักงาน 1 คนแบบ Non-Blocking ด้วย Next.js after()
- * - ส่ง HTTP Response ให้ผู้ใช้งานทันทีใน 0ms (ไม่หน่วง 4 วินาทีเหมือน Promise.race เดิม)
- * - Vercel Serverless จะรอจนการซิงค์ภายใต้ Distributed Lock เสร็จสมบูรณ์ ไม่โดนตัดกลางทาง
+ * - ยุบการยิงซ้ำ 2 ทาง: หากระบบเปิดใช้ Supabase Webhook Trigger (ตั้ง SUPABASE_WEBHOOK_SECRET ไว้)
+ *   หรืออยู่ในโหมด 'batch' (5+ ชีต / GOOGLE_SHEETS_SYNC_MODE=batch) จะข้ามการยิงซ้ำจากฝั่งหน้าเว็บ
+ *   เพื่อลดโควตา Google API ลง 50% และกันแถวซ้ำ (Webhook หรือ Cron ทุก 5 นาทีจะเป็นคนซิงค์แทน)
+ * - หากยังไม่ได้ตั้ง Webhook Secret จะซิงค์จากฝั่งเว็บเป็น Fallback อัตโนมัติ
  */
 export function scheduleEmployeeSheetSync(
   emp: Employee,
   mode: 'create' | 'update' = 'update'
 ): void {
+  const syncMode = getEffectiveSheetSyncMode()
+  if (syncMode === 'batch') {
+    return
+  }
+
+  // ถ้าระบบเปิด Supabase DB Trigger Webhook ไว้แล้ว ให้ Webhook เป็นช่องทางเดียวในการซิงค์พนักงานรายคน
+  const webhookEnabled = Boolean(process.env.SUPABASE_WEBHOOK_SECRET?.trim())
+  if (webhookEnabled) {
+    return
+  }
+
   const run = async () => {
     try {
       await reconcileEmployeesToSheet([emp], {

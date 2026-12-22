@@ -7,11 +7,14 @@ import {
   getSheetEmployeeIndex,
   getSpreadsheetHealth,
   reconcileEmployeesToSheet,
+  runWithConcurrency,
+  getEffectiveSheetSyncMode,
+  GOOGLE_SHEETS_PARALLEL_CONCURRENCY,
   type SheetEmployeeIndex,
 } from '@/lib/google-sheets'
 import {
   withGoogleSheetsSyncLock,
-  GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY,
+  getSheetLockKey,
 } from '@/lib/google-sheets-lock'
 import type { Employee } from '@/types'
 
@@ -267,135 +270,165 @@ async function handleSync(request: NextRequest) {
       )
     }
 
-    // 2. ถือ Distributed Sync Lock ตลอดขั้นตอน อ่าน Sheet -> อัปเดต -> เพิ่มแถวตกหล่น (รองรับทั้งชีตหลักและชีตที่ 2)
-    const lockOutcome = await withGoogleSheetsSyncLock(
-      async () => {
-        const syncOneTarget = async (target: { spreadsheetId: string; tabName?: string; label: string }) => {
-          const sheetTitle = await resolveSheetTitle(client.sheets, target.spreadsheetId, target.tabName)
-          const [sheetIndex, sheetHealth] = await Promise.all([
-            getSheetEmployeeIndex(client.sheets, target.spreadsheetId, sheetTitle),
-            shouldCheckMissingDiff
-              ? getSpreadsheetHealth(client.sheets, target.spreadsheetId, sheetTitle)
-              : Promise.resolve(null),
-          ])
+    // 2. ซิงค์ทุกชีตแบบ Parallel (สูงสุด 4 ชีตพร้อมกัน) โดยแยก Distributed Lock รายชีต
+    // เพื่อรองรับการขยายถึง 10 ชีตโดยไม่บล็อกกันและไม่เกิน Vercel Timeout
+    const syncOneTarget = async (target: { spreadsheetId: string; tabName?: string; label: string }) => {
+      try {
+        const lockOutcome = await withGoogleSheetsSyncLock(
+          async () => {
+            const sheetTitle = await resolveSheetTitle(
+              client.sheets,
+              target.spreadsheetId,
+              target.tabName
+            )
+            const [sheetIndex, sheetHealth] = await Promise.all([
+              getSheetEmployeeIndex(client.sheets, target.spreadsheetId, sheetTitle),
+              shouldCheckMissingDiff
+                ? getSpreadsheetHealth(client.sheets, target.spreadsheetId, sheetTitle)
+                : Promise.resolve(null),
+            ])
 
-          let totalUpdated = 0
-          let totalAppended = 0
-          let totalSkipped = 0
+            let totalUpdated = 0
+            let totalAppended = 0
+            let totalSkipped = 0
 
-          if (recentEmployees.length > 0) {
-            const recRes = await reconcileEmployeesToSheet(recentEmployees, {
-              spreadsheetId: target.spreadsheetId,
-              requestedTitle: sheetTitle,
-              skipIfTimestampMatches: true,
-              existingIndex: sheetIndex,
-              lockHeld: true,
-            })
-            totalUpdated += recRes.updated
-            totalAppended += recRes.appended
-            totalSkipped += recRes.skipped
-          }
-
-          // ตรวจหาพนักงานตกหล่น (กรณี Sheet มีจำนวนน้อยกว่า DB)
-          let missingSynced = 0
-          const estimatedSheetCount = sheetIndex.uniqueIdCount + totalAppended
-          const needsDiffHealing =
-            forceDiff ||
-            (typeof dbTotalCount === 'number' && estimatedSheetCount < dbTotalCount)
-
-          if (needsDiffHealing) {
-            const freshIndex =
-              totalAppended > 0
-                ? await getSheetEmployeeIndex(client.sheets, target.spreadsheetId, sheetTitle)
-                : sheetIndex
-            const missingIds = await findMissingEmployeeIds(supabase, freshIndex)
-
-            if (missingIds.length > 0) {
-              const missingEmployees = await fetchEmployeesByIds(supabase, missingIds)
-              const diffRes = await reconcileEmployeesToSheet(missingEmployees, {
+            if (recentEmployees.length > 0) {
+              const recRes = await reconcileEmployeesToSheet(recentEmployees, {
                 spreadsheetId: target.spreadsheetId,
                 requestedTitle: sheetTitle,
-                skipIfTimestampMatches: false,
-                existingIndex: freshIndex,
+                skipIfTimestampMatches: true,
+                existingIndex: sheetIndex,
                 lockHeld: true,
               })
-              missingSynced = diffRes.appended
-              totalAppended += diffRes.appended
-              totalUpdated += diffRes.updated
+              totalUpdated += recRes.updated
+              totalAppended += recRes.appended
+              totalSkipped += recRes.skipped
             }
-          }
 
+            // ตรวจหาพนักงานตกหล่น (กรณี Sheet มีจำนวนน้อยกว่า DB)
+            let missingSynced = 0
+            const estimatedSheetCount = sheetIndex.uniqueIdCount + totalAppended
+            const needsDiffHealing =
+              forceDiff ||
+              (typeof dbTotalCount === 'number' && estimatedSheetCount < dbTotalCount)
+
+            if (needsDiffHealing) {
+              const freshIndex =
+                totalAppended > 0
+                  ? await getSheetEmployeeIndex(client.sheets, target.spreadsheetId, sheetTitle)
+                  : sheetIndex
+              const missingIds = await findMissingEmployeeIds(supabase, freshIndex)
+
+              if (missingIds.length > 0) {
+                const missingEmployees = await fetchEmployeesByIds(supabase, missingIds)
+                const diffRes = await reconcileEmployeesToSheet(missingEmployees, {
+                  spreadsheetId: target.spreadsheetId,
+                  requestedTitle: sheetTitle,
+                  skipIfTimestampMatches: false,
+                  existingIndex: freshIndex,
+                  lockHeld: true,
+                })
+                missingSynced = diffRes.appended
+                totalAppended += diffRes.appended
+                totalUpdated += diffRes.updated
+              }
+            }
+
+            return {
+              label: target.label,
+              spreadsheetId: target.spreadsheetId,
+              totalUpdated,
+              totalAppended,
+              totalSkipped,
+              missingSynced,
+              sheetUniqueIdsBefore: sheetIndex.uniqueIdCount,
+              sheetHealth,
+            }
+          },
+          {
+            lockKey: getSheetLockKey(target.spreadsheetId),
+            ttlSeconds: 55,
+            maxWaitMs: 12_000,
+            onBusy: 'skip',
+          }
+        )
+
+        if (!lockOutcome.executed) {
           return {
             label: target.label,
             spreadsheetId: target.spreadsheetId,
-            totalUpdated,
-            totalAppended,
-            totalSkipped,
-            missingSynced,
-            sheetUniqueIdsBefore: sheetIndex.uniqueIdCount,
-            sheetHealth,
-          }
-        }
-
-        // ซิงค์ชีตหลักก่อนเสมอ
-        const primary = await syncOneTarget(client.targets[0])
-
-        // ซิงค์ชีตที่ 2 (ถ้าตั้ง GOOGLE_SHEET_ID_2 ไว้) แบบแยก Error เพื่อไม่ให้กระทบชีตหลัก
-        const secondaryResults: Array<Record<string, unknown>> = []
-        for (const extraTarget of client.targets.slice(1)) {
-          try {
-            const res = await syncOneTarget(extraTarget)
-            secondaryResults.push(res)
-          } catch (err: any) {
-            console.warn(
-              `[Cron sync ${extraTarget.label} warning] (${extraTarget.spreadsheetId}):`,
-              err?.message || err
-            )
-            secondaryResults.push({
-              label: extraTarget.label,
-              spreadsheetId: extraTarget.spreadsheetId,
-              error: err?.message || String(err),
-            })
+            skippedDueToLock: true,
+            totalUpdated: 0,
+            totalAppended: 0,
+            totalSkipped: recentEmployees.length,
+            missingSynced: 0,
+            sheetUniqueIdsBefore: null,
+            sheetHealth: null,
           }
         }
 
         return {
-          ...primary,
-          secondaryResults,
+          ...lockOutcome.result,
+          lockMode: lockOutcome.lockMode,
+          skippedDueToLock: false,
         }
-      },
-      {
-        lockKey: GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY,
-        ttlSeconds: 55,
-        maxWaitMs: 12_000,
-        onBusy: 'skip',
+      } catch (err: any) {
+        console.warn(
+          `[Cron sync ${target.label} warning] (${target.spreadsheetId}):`,
+          err?.message || err
+        )
+        return {
+          label: target.label,
+          spreadsheetId: target.spreadsheetId,
+          error: err?.message || String(err),
+          totalUpdated: 0,
+          totalAppended: 0,
+          totalSkipped: recentEmployees.length,
+          missingSynced: 0,
+          sheetUniqueIdsBefore: null,
+          sheetHealth: null,
+          skippedDueToLock: false,
+        }
       }
+    }
+
+    const allResults = await runWithConcurrency(
+      client.targets,
+      GOOGLE_SHEETS_PARALLEL_CONCURRENCY,
+      syncOneTarget
     )
 
-    if (!lockOutcome.executed) {
+    const primary = allResults[0]
+    const secondaryResults = allResults.slice(1)
+    const allSkippedDueToLock = allResults.every((r) => r.skippedDueToLock)
+
+    if (allSkippedDueToLock) {
       return NextResponse.json({
         success: true,
         action,
+        syncMode: getEffectiveSheetSyncMode(client.targets.length),
+        targetCount: client.targets.length,
         skippedDueToLock: true,
         message: 'Another Google Sheets sync is currently in progress.',
         timestamp: new Date().toISOString(),
       })
     }
 
-    const r = lockOutcome.result
     return NextResponse.json({
       success: true,
       action,
-      lockMode: lockOutcome.lockMode,
+      syncMode: getEffectiveSheetSyncMode(client.targets.length),
+      targetCount: client.targets.length,
       recentChecked: recentEmployees.length,
-      updated: r.totalUpdated,
-      appended: r.totalAppended,
-      skipped: r.totalSkipped,
-      missingSynced: r.missingSynced,
+      updated: primary?.totalUpdated ?? 0,
+      appended: primary?.totalAppended ?? 0,
+      skipped: primary?.totalSkipped ?? 0,
+      missingSynced: primary?.missingSynced ?? 0,
       dbTotalCount: dbTotalCount ?? null,
-      sheetUniqueIdsBefore: r.sheetUniqueIdsBefore,
-      sheetHealth: r.sheetHealth,
-      secondaryResults: r.secondaryResults,
+      sheetUniqueIdsBefore: primary?.sheetUniqueIdsBefore ?? null,
+      sheetHealth: primary?.sheetHealth ?? null,
+      sheetResults: allResults,
+      secondaryResults,
       timestamp: new Date().toISOString(),
     })
   } catch (err: any) {

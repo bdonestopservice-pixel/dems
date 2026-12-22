@@ -3,6 +3,15 @@ import { createServerSupabaseClient } from '@/lib/supabase/server'
 
 export const GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY = 'google_sheets:employees'
 
+/**
+ * สร้าง Lock Key แยกตาม Spreadsheet ID เพื่อรองรับการซิงค์หลายชีตพร้อมกันแบบ Parallel (สูงสุด 10 ชีต)
+ * โดยไม่ให้ชีตหนึ่งไปบล็อกชีตอื่น
+ */
+export function getSheetLockKey(spreadsheetId?: string | null): string {
+  const clean = spreadsheetId?.trim()
+  return clean ? `${GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY}:${clean}` : GOOGLE_SHEETS_EMPLOYEES_LOCK_KEY
+}
+
 // In-process queue mutex เพื่อจัดคิวคำขอพร้อมกันภายใน Serverless Instance เดียวกันก่อนแตะ DB
 const localQueues = new Map<string, Promise<void>>()
 
