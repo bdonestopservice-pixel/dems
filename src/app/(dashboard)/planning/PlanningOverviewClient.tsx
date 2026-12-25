@@ -461,26 +461,19 @@ export function PlanningOverviewClient({
                       {p.department_name}
                     </h3>
 
-                    {/* Warehouse & Prominent Shift Time */}
-                    <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                      <span className="text-xs font-semibold text-[#5B6B85] bg-[#F4F6FA] border border-[#E1E6EF] px-2 py-0.5 rounded-md">
-                        {p.warehouse}
-                      </span>
+                    {/* Warehouse & Prominent Shift Time (คลีน ไม่มีพื้นหลัง เน้นตัวเลขเวลาเข้มชัด) */}
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs text-[#5B6B85]">
+                      <span className="font-semibold text-[#5B6B85]">{p.warehouse}</span>
                       {p.shift_start && p.shift_end && (
-                        <span
-                          className={`inline-flex items-center gap-1 text-sm font-bold tabular-nums px-2.5 py-0.5 rounded-lg border ${
-                            shiftType === 'N'
-                              ? 'bg-[#EEF2FF] text-[#3730A3] border-[#C7D2FE]'
-                              : shiftType === 'H'
-                              ? 'bg-[#E0F2FE] text-[#0369A1] border-[#BAE6FD]'
-                              : 'bg-[#FEF3E2] text-[#B45F17] border-[#FDE68A]'
-                          }`}
-                        >
-                          {p.shift_start}–{p.shift_end}
-                          <span className="text-[11px] font-semibold opacity-80">
+                        <>
+                          <span>·</span>
+                          <span className="text-sm font-bold text-[#16233D] tabular-nums">
+                            {p.shift_start}–{p.shift_end}
+                          </span>
+                          <span className="text-xs font-medium text-[#5B6B85]">
                             ({shiftType === 'N' ? 'Night' : shiftType === 'H' ? 'Half' : 'Day'})
                           </span>
-                        </span>
+                        </>
                       )}
                     </div>
 
