@@ -654,8 +654,13 @@ export function ReportsClient({
                           <div className="text-xs font-bold text-[#16233D] truncate">
                             {sheet.department}
                           </div>
-                          <div className="text-[11px] text-[#5B6B85] truncate mt-0.5">
-                            {sheet.shiftRange} · {sheet.warehouse} · {sheet.count} คน
+                          <div className="flex items-center gap-1.5 mt-0.5 truncate">
+                            <span className="text-sm font-bold text-[#16233D] tabular-nums">
+                              {sheet.shiftRange}
+                            </span>
+                            <span className="text-[11px] text-[#5B6B85]">
+                              · {sheet.warehouse} · {sheet.count} คน
+                            </span>
                           </div>
                         </div>
                       </div>

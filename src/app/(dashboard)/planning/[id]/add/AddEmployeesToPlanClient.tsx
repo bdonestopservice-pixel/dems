@@ -57,8 +57,8 @@ export function AddEmployeesToPlanClient({ session, planId }: AddEmployeesToPlan
   }, [searchTerm])
 
   // Selected employee IDs set (preserves across searches and filters!)
+  // ค่าเริ่มต้นไม่ได้เลือกใครไว้ (ไม่ติ๊ก Recently used ให้อัตโนมัติ)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const initialAutoSelectedRef = useRef(false)
   const recentlyUsedMap = useRef<Map<string, boolean>>(new Map())
 
   // 1. Fetch Plan details
@@ -107,40 +107,27 @@ export function AddEmployeesToPlanClient({ session, planId }: AddEmployeesToPlan
       const emps: EligibleEmployee[] = data.employees || []
       setEligibleEmployees(emps)
 
-      // บันทึกสถานะ Recently used ของพนักงาน
+      // บันทึกสถานะ Recently used ของพนักงาน (ค่าเริ่มต้นไม่ติ๊กให้อัตโนมัติ ให้แอดมินกดเลือกเองได้)
       emps.forEach((e) => {
         if (e.recently_used) recentlyUsedMap.current.set(e.id, true)
       })
-
-      // เลือกพนักงาน Recently used ให้อัตโนมัติเมื่อพบ โดยจำกัดไม่ให้เกินจำนวนที่แพลนต้องการ และไม่เกิน 500 คน
-      if (!initialAutoSelectedRef.current) {
-        const recentIds = emps.filter((e) => e.recently_used).map((e) => e.id)
-        if (recentIds.length > 0) {
-          initialAutoSelectedRef.current = true
-          setSelectedIds((prev) => {
-            const next = new Set(prev)
-            const currentTotal = plan?.current_count || 0
-            const req = plan?.required_count || 0
-            const maxAllowed = req > 0 ? Math.min(req, 500) : 500
-            const availableSlots = Math.max(0, maxAllowed - currentTotal)
-            const toAdd = recentIds.slice(0, availableSlots)
-            toAdd.forEach((id) => next.add(id))
-            return next
-          })
-        }
-      }
     } catch (err: any) {
       console.error(err)
     } finally {
       setLoadingEmployees(false)
     }
-  }, [planId, debouncedSearch, selectedWarehouse, plan?.current_count, plan?.required_count])
+  }, [planId, debouncedSearch, selectedWarehouse])
 
   useEffect(() => {
     fetchEligible()
   }, [fetchEligible])
 
-  // นับจำนวนพนักงาน Recently used ที่ถูกเลือกอยู่ขณะนี้
+  // นับจำนวนพนักงาน Recently used ที่แสดงอยู่และที่ถูกเลือกอยู่ขณะนี้
+  const visibleRecentIds = useMemo(
+    () => eligibleEmployees.filter((e) => e.recently_used).map((e) => e.id),
+    [eligibleEmployees]
+  )
+
   const recentlyUsedSelectedCount = useMemo(() => {
     let count = 0
     for (const id of selectedIds) {
@@ -148,6 +135,45 @@ export function AddEmployeesToPlanClient({ session, planId }: AddEmployeesToPlan
     }
     return count
   }, [selectedIds])
+
+  const allVisibleRecentSelected =
+    visibleRecentIds.length > 0 && visibleRecentIds.every((id) => selectedIds.has(id))
+
+  // ปุ่มเลือก/ยกเลิก Recently used แบบกดเอง (ค่าเริ่มต้นไม่ติ๊กให้อัตโนมัติ)
+  const handleToggleRecentlyUsed = () => {
+    if (isPlanAlreadyFull) {
+      setErrorMsg(
+        currentCount >= MAX_PLAN_EMPLOYEES
+          ? `แพลนนี้มีพนักงานครบตามขีดจำกัดสูงสุดแล้ว (${MAX_PLAN_EMPLOYEES} คน)`
+          : `แพลนนี้มีพนักงานครบตามที่กำหนดแล้ว (${effectiveLimit} คน)`
+      )
+      return
+    }
+    if (visibleRecentIds.length === 0) return
+
+    if (allVisibleRecentSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        visibleRecentIds.forEach((id) => next.delete(id))
+        return next
+      })
+      setErrorMsg(null)
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        const unselectedRecent = visibleRecentIds.filter((id) => !next.has(id))
+        const slotsLeft = Math.max(0, currentlyMissing - next.size)
+        if (slotsLeft === 0) {
+          setErrorMsg(`เลือกพนักงานครบตามโควตาที่แพลนต้องการแล้ว (${currentlyMissing} คน)`)
+          return prev
+        }
+        const toAdd = unselectedRecent.slice(0, slotsLeft)
+        toAdd.forEach((id) => next.add(id))
+        setErrorMsg(null)
+        return next
+      })
+    }
+  }
 
   // Calculations for live progress bar and counts (จำกัดไม่เกิน 500 คนต่อแพลน)
   const MAX_PLAN_EMPLOYEES = 500
@@ -325,8 +351,9 @@ export function AddEmployeesToPlanClient({ session, planId }: AddEmployeesToPlan
               </span>
 
               {plan.shift_start && plan.shift_end && (
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-[#FEF3E2] text-[#B45F17]">
-                  {plan.shift_type === 'N' ? 'Night' : plan.shift_type === 'H' ? 'Half' : 'Day'} · {plan.shift_start}–{plan.shift_end}
+                <span className="inline-flex items-center gap-1.5 text-sm font-bold tabular-nums px-3 py-1 rounded-lg bg-[#FEF3E2] text-[#B45F17] border border-[#FDE68A]">
+                  <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                  {plan.shift_start}–{plan.shift_end} ({plan.shift_type === 'N' ? 'Night' : plan.shift_type === 'H' ? 'Half' : 'Day'})
                 </span>
               )}
 
@@ -421,18 +448,37 @@ export function AddEmployeesToPlanClient({ session, planId }: AddEmployeesToPlan
 
         {/* Employee Checkbox List Card */}
         <div className="bg-white rounded-2xl border border-[#E1E6EF] overflow-hidden shadow-sm">
-          {/* Recently Used Notice Header matching Mockup */}
-          <div className="px-6 py-3 bg-[#FAF5FF] border-b border-[#F3E8FF] flex items-center justify-between select-none">
+          {/* Recently Used Notice Header (Default: ไม่ติ๊กอัตโนมัติ มีปุ่มให้กดเลือกเองได้) */}
+          <div className="px-4 sm:px-6 py-3 bg-[#FAF5FF] border-b border-[#F3E8FF] flex flex-wrap items-center justify-between gap-2.5 select-none">
             <div className="flex items-center gap-2.5">
               <div className="w-1 h-4 bg-[#7C3AED] rounded-full flex-shrink-0" />
               <p className="text-xs text-[#5B21B6]">
                 <span className="font-bold text-[#6D28D9]">สีม่วง = Recently used</span>{' '}
-                เพิ่มเข้าแพลนให้อัตโนมัติตามโควตา (ไม่เกิน 500 คนต่อแพลน) คนไหนที่ไม่เอาให้เลือกออกเอง
+                (เคยลงล่าสุด · ค่าเริ่มต้นไม่ติ๊กอัตโนมัติ) เลือกเองหรือกดปุ่มเลือกทั้งหมดด้านขวา
               </p>
             </div>
-            <span className="text-[11px] font-semibold text-[#7C3AED] bg-[#EDE9FE] px-2.5 py-0.5 rounded-full whitespace-nowrap">
-              จำกัดสูงสุด 500 คน/แพลน
-            </span>
+            <div className="flex items-center gap-2">
+              {visibleRecentIds.length > 0 && !isPlanAlreadyFull && (
+                <button
+                  type="button"
+                  onClick={handleToggleRecentlyUsed}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1 rounded-full border transition-colors cursor-pointer whitespace-nowrap',
+                    allVisibleRecentSelected
+                      ? 'bg-[#7C3AED] text-white border-[#7C3AED] hover:bg-[#6D28D9]'
+                      : 'bg-white text-[#7C3AED] border-[#C4B5FD] hover:bg-[#EDE9FE]'
+                  )}
+                >
+                  <Clock className="w-3 h-3" />
+                  {allVisibleRecentSelected
+                    ? `ยกเลิก Recently used (${visibleRecentIds.length})`
+                    : `เลือก Recently used (${visibleRecentIds.length} คน)`}
+                </button>
+              )}
+              <span className="text-[11px] font-semibold text-[#7C3AED] bg-[#EDE9FE] px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                จำกัดสูงสุด 500 คน/แพลน
+              </span>
+            </div>
           </div>
 
           {loadingEmployees ? (
@@ -548,7 +594,7 @@ export function AddEmployeesToPlanClient({ session, planId }: AddEmployeesToPlan
           เลือกแล้ว <span className="font-bold text-[#2E6FE0]">{selectedIds.size}</span> คน
           {recentlyUsedSelectedCount > 0 && (
             <span className="text-[#6D28D9] font-medium">
-              {' '}(รวม Recently used ที่ติ๊กไว้ให้อัตโนมัติ {recentlyUsedSelectedCount} คน)
+              {' '}(รวม Recently used {recentlyUsedSelectedCount} คน)
             </span>
           )}{' '}
           ·{' '}
