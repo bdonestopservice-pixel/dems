@@ -197,8 +197,8 @@ export async function exportCustomerRegistryReport(
 }
 
 /**
- * 3. Export คำนวณค่าจ้าง PPO (9 คอลัมน์ ตาม Worksheet: Exportค่าจ้าง)
- * คอลัมน์: รหัสพนักงาน | วันที่ทำงาน | ชื่อ - นามสกุล | แผนก | Type | กะทำงาน | D/N/H | เข้างาน | ออกงาน
+ * 3. Export คำนวณค่าจ้าง PPO (11 คอลัมน์ ตาม Worksheet: Exportค่าจ้าง)
+ * คอลัมน์: รหัสพนักงาน | วันที่ทำงาน | ชื่อ - นามสกุล | แผนก | Type | กะทำงาน | D/N/H | เข้างาน | ออกงาน | Status การทำงาน | หมายเหตุ
  */
 export async function exportPpoWageReport(
   entries: NamelistEntry[],
@@ -216,6 +216,8 @@ export async function exportPpoWageReport(
     'D/N/H',
     'เข้างาน',
     'ออกงาน',
+    'Status การทำงาน',
+    'หมายเหตุ',
   ]
 
   const rows = sortEntriesByWorkdayShift(entries).map((entry) => {
@@ -239,6 +241,8 @@ export async function exportPpoWageReport(
       entry.shift_type || '',
       startTime,
       endTime,
+      entry.work_status?.trim() || '',
+      entry.note?.trim() || '',
     ]
   })
 
@@ -254,6 +258,8 @@ export async function exportPpoWageReport(
     { wch: 10 }, // D/N/H
     { wch: 12 }, // เข้างาน
     { wch: 12 }, // ออกงาน
+    { wch: 18 }, // Status การทำงาน
+    { wch: 28 }, // หมายเหตุ
   ]
 
   const workbook = XLSX.utils.book_new()
