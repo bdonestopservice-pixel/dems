@@ -507,10 +507,13 @@ function renderStandardPeopleOneAttendanceSheet(printWindow: Window, data: PlanE
       line-height: 1.15;
     }
     .main-table td.emp-name {
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.15;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 130px;
+      max-width: 165px;
     }
     .main-table tr.empty-row td {
       background: #fff;
@@ -1171,10 +1174,13 @@ function renderScomAttendanceSheet(printWindow: Window, data: PlanExportData) {
 
     .seq-cell { font-size: 7.5px; }
     .name-cell {
+      font-size: 9px;
+      font-weight: 600;
+      line-height: 1.05;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 72px;
+      max-width: 82px;
     }
     .id-card-cell {
       font-size: 7px;
