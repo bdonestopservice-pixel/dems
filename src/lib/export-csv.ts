@@ -92,7 +92,11 @@ export function exportCustomerRegistryCSV(employees: Employee[]) {
       escapeCSV(formatDisplayDate(emp.start_date)),
       // เบอร์โทรศัพท์ ใส่ quote ป้องกันเลข 0 หาย
       escapeCSV(`'${emp.phone || ''}`),
-      escapeCSV(emp.bank_name || emp.bank_code || ''),
+      escapeCSV(
+        emp.bank_code && emp.bank_name
+          ? `${emp.bank_code} ${emp.bank_name}`
+          : emp.bank_name || emp.bank_code || ''
+      ),
       escapeCSV(emp.bank_account ? `'${emp.bank_account}` : ''),
       escapeCSV(emp.promptpay_status || 'ยังไม่ยืนยัน'),
       escapeCSV(fullAddress),

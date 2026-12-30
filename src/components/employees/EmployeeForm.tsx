@@ -1191,7 +1191,7 @@ export function EmployeeForm({ initialData, mode, session: propSession }: Employ
                 <option value="">-- เลือกธนาคาร --</option>
                 {filteredBanks.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.name} ({b.code})
+                    {b.code ? `${b.code} ${b.name}` : b.name}
                   </option>
                 ))}
               </select>

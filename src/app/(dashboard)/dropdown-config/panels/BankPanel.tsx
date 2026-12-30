@@ -332,7 +332,7 @@ export function BankPanel({ warehouses: initialWarehouses, onCountChange, feedba
                         />
                       ) : (
                         <span className="text-sm font-semibold text-[#16233D]">
-                          {item.name}
+                          {item.code ? `${item.code} ${item.name}` : item.name}
                         </span>
                       )}
                     </td>
