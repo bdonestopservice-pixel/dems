@@ -140,7 +140,9 @@ export function BankPanel({ warehouses: initialWarehouses, onCountChange, feedba
       })
       const data = await res.json()
       if (res.ok) {
-        const next = [...items, data.bank]
+        const next = [...items, data.bank].sort((a, b) =>
+          String(a.code || '').localeCompare(String(b.code || ''), 'en', { numeric: true })
+        )
         setItems(next)
         onCountChange(next.length)
         setNewName('')
@@ -213,7 +215,11 @@ export function BankPanel({ warehouses: initialWarehouses, onCountChange, feedba
       })
       const data = await res.json()
       if (res.ok) {
-        setItems((prev) => prev.map((b) => (b.id === id ? data.bank : b)))
+        setItems((prev) =>
+          prev
+            .map((b) => (b.id === id ? data.bank : b))
+            .sort((a, b) => String(a.code || '').localeCompare(String(b.code || ''), 'en', { numeric: true }))
+        )
         cancelEdit()
         broadcastRealtime('dropdown-updated', { type: 'banks' })
         feedback.showSuccess(
